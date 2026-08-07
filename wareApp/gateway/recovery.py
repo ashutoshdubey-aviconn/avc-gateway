@@ -22,6 +22,17 @@ from wareApp.models import (
 
 logger = logging.getLogger(__name__)
 
+from django.conf import settings
+
+try:
+    # RecoverDataGateway performs HTTP recovery calls
+    from wareApp.http_recovery.config import ODROID_API_URL, SERVER_API_URL
+    from wareApp.http_recovery.subscribers import RecoverDataGateway
+except Exception:
+    RecoverDataGateway = None
+    ODROID_API_URL = None
+    SERVER_API_URL = None
+
 
 def handle_sync_message(
     client: mqtt.Client,
@@ -126,6 +137,73 @@ def handle_sync_message(
                 missed_seconds,
             )
 
+            legs = DailySiteReading.objects.filter(reading_for__gte=start_dt.date())
+            aisle_group_id_str = str(aisle_group_id)
+            try:
+                aisle_group_id_int = int(aisle_group_id_str)
+            except Exception:
+                logger.warning("Invalid aisle_group_id value: %s", aisle_group_id_str)
+                return True
+
+            # If a previous MQTT recovery attempt exists and appears to have failed,
+            # trigger HTTP fallback instead of re-publishing MQTT.
+            try:
+                from wareApp.models import RecoveryAttempt
+
+                latest_attempt = (
+                    RecoveryAttempt.objects.filter(aisle_group__aisle_grp_id=aisle_group_id_int)
+                    .order_by("-requested_at")
+                    .first()
+                )
+            except Exception:
+                latest_attempt = None
+
+            if latest_attempt is not None and latest_attempt.status == "published":
+                age = (timezone.now() - latest_attempt.requested_at).total_seconds()
+                threshold = getattr(settings, "RECOVERY_HTTP_FALLBACK_THRESHOLD_SECONDS", 300)
+                max_attempts = getattr(settings, "RECOVERY_MAX_PUBLISH_ATTEMPTS", 3)
+                if age > threshold or latest_attempt.attempts >= max_attempts:
+                    # perform HTTP fallback using RecoverDataGateway if available
+                    if RecoverDataGateway is not None and ODROID_API_URL and SERVER_API_URL:
+                        try:
+                            data_recovery = RecoverDataGateway()
+                            payload_dict = {
+                                "Aisle_grp": aisle_group_id_str,
+                                "Last_Synced_hour": f"{start_dt.strftime('%Y-%m-%d')} {start_dt.strftime('%H')}",
+                            }
+                            resp = data_recovery.recover_data_from_odroid(ODROID_API_URL, payload_dict)
+                            forward = data_recovery.send_data_to_server(SERVER_API_URL, resp)
+                            latest_attempt.status = "http_sent"
+                            latest_attempt.attempts = latest_attempt.attempts + 1
+                            try:
+                                latest_attempt.last_response = forward.json()
+                            except Exception:
+                                latest_attempt.last_response = None
+                            latest_attempt.save()
+                        except Exception:
+                            latest_attempt.attempts = latest_attempt.attempts + 1
+                            latest_attempt.status = "failed"
+                            latest_attempt.save()
+                    return True
+
+            # proceed to compute cumulative and publish via MQTT; create a RecoveryAttempt record
+            gw_total_cumulative = AisleGroup.objects.filter(site=site, aisle_grp_id=aisle_group_id_int)[
+                0
+            ].cumulative_consumption
+            try:
+                from wareApp.models import RecoveryAttempt
+
+                aisle_group_obj = AisleGroup.objects.filter(site=site, aisle_grp_id=aisle_group_id_int).first()
+                RecoveryAttempt.objects.create(
+                    aisle_group=aisle_group_obj,
+                    status="published",
+                    attempts=1,
+                    start_dt=start_dt,
+                    end_dt=end_dt,
+                )
+            except Exception:
+                # model or DB not available; continue without recording attempt
+                pass
             legs = DailySiteReading.objects.filter(reading_for__gte=start_dt.date())
             aisle_group_id_str = str(aisle_group_id)
             try:

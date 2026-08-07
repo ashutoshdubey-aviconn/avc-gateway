@@ -1,4 +1,5 @@
 """Integration test settings that read configuration from the environment."""
+
 import os
 
 from ..settings.base import *  # noqa: F401,F403
@@ -18,5 +19,6 @@ DATABASES = {
 }
 
 CELERY_BROKER_URL = os.environ.get(
-    "CELERY_BROKER_URL", os.environ.get("RABBITMQ_URL", "amqp://guest:guest@localhost:5672//")
+    "CELERY_BROKER_URL",
+    os.environ.get("RABBITMQ_URL", "amqp://guest:guest@localhost:5672//"),
 )

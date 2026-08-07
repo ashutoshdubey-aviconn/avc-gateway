@@ -267,6 +267,27 @@ class AisleInfo(models.Model):
         return self.aisle_name
 
 
+class RecoveryAttempt(models.Model):
+    STATUS_CHOICES = (
+        ("published", "published"),
+        ("confirmed", "confirmed"),
+        ("failed", "failed"),
+        ("http_sent", "http_sent"),
+    )
+
+    aisle_group = models.ForeignKey(AisleGroup, on_delete=models.CASCADE, null=True, blank=True)
+    requested_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="published")
+    attempts = models.IntegerField(default=0)
+    last_response = models.JSONField(null=True, blank=True)
+    start_dt = models.DateTimeField(null=True, blank=True)
+    end_dt = models.DateTimeField(null=True, blank=True)
+    last_update = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"RecoveryAttempt {self.aisle_group_id} {self.status}"
+
+
 class HourlySiteReading(models.Model):
     associated_Site = models.ForeignKey(Site, on_delete=models.CASCADE, null=True, blank=True)
     aisle_group = models.ForeignKey(AisleGroup, on_delete=models.CASCADE, null=True, blank=True)
