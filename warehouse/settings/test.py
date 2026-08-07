@@ -15,3 +15,11 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 CELERY_TASK_ALWAYS_EAGER = True
 CELERY_TASK_EAGER_PROPAGATES = True
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+
+# HTTP recovery settings for tests (keep local and deterministic)
+HTTP_RECOVERY_SERVER_API_URL = "http://testserver/api/v1/recovery/upload/"
+HTTP_RECOVERY_ODROID_API_URL = "http://testserver/api/sync/recovery/data/"
+HTTP_RECOVERY_MQTT_HOST = "127.0.0.1"
+HTTP_RECOVERY_MQTT_PORT = 5003
+HTTP_RECOVERY_SYNC_TOPIC = "/test/sync/topic"
+HTTP_RECOVERY_RECOVERY_TOPIC = "/test/recovery/topic"
