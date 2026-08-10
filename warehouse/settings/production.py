@@ -13,7 +13,8 @@ HTTP_RECOVERY_SERVER_API_URL = config(
     default="https://asem.aviconncorp.com/api/v1/recovery/upload/",
 )
 HTTP_RECOVERY_ODROID_API_URL = config(
-    "HTTP_RECOVERY_ODROID_API_URL", default="http://127.0.0.1:8000/api/sync/recovery/data/"
+    "HTTP_RECOVERY_ODROID_API_URL",
+    default="http://127.0.0.1:8000/api/sync/recovery/data/",
 )
 HTTP_RECOVERY_MQTT_HOST = config("HTTP_RECOVERY_MQTT_HOST", default="127.0.0.1")
 HTTP_RECOVERY_MQTT_PORT = config("HTTP_RECOVERY_MQTT_PORT", default=5003, cast=int)
