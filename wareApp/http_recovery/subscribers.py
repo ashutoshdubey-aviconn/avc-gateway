@@ -2,15 +2,10 @@ import logging
 
 import paho.mqtt.client as mqtt
 import requests
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_fixed
 
-try:
-    from .config import *
-except Exception:
-    from config import *
+from wareApp.utils.retry import retry
 
-# for production enable the code below
-# from .config import
+from .config import MQTT_HOST, MQTT_PORT, ODROID_API_URL, SERVER_API_URL, get_sync_topic
 
 # Use module logger so Django's LOGGING or external runner can configure outputs
 logger = logging.getLogger(__name__)
@@ -39,17 +34,7 @@ class RecoverDataGateway:
         # Use a requests.Session for connection reuse and better performance
         self.session = requests.Session()
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_fixed(3),
-        retry=retry_if_exception_type(
-            (
-                requests.exceptions.RequestException,
-                requests.exceptions.HTTPError,
-            )
-        ),
-        reraise=True,
-    )
+    @retry(attempts=3, delay_seconds=3, exceptions=(requests.exceptions.RequestException,))
     def recover_data_from_odroid(self, url, payload_dict):
         gateway_response = self.session.post(
             url=url,
@@ -61,12 +46,7 @@ class RecoverDataGateway:
 
         return gateway_response
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_fixed(3),
-        retry=retry_if_exception_type(requests.exceptions.RequestException),
-        reraise=True,
-    )
+    @retry(attempts=3, delay_seconds=3, exceptions=(requests.exceptions.RequestException,))
     def send_data_to_server(self, server_url, response):
         server_response = self.session.post(
             url=server_url,
@@ -83,14 +63,15 @@ decoder = DecodeMessage()
 data_recovery = RecoverDataGateway()
 
 
-def on_connect(client, userdata, flags, rc):
-    if rc == 0:
+def on_connect(client, userdata, flags, reason_code, properties):
+    if reason_code == 0:
         logger.info("Connected Successfully")
-        client.subscribe(SYNC_TOPIC, qos=1)
-        logger.info("Subscribed to: %s", SYNC_TOPIC)
+        sync_topic = get_sync_topic()
+        client.subscribe(sync_topic, qos=1)
+        logger.info("Subscribed to: %s", sync_topic)
 
     else:
-        logger.error("Connection Failed : %s", rc)
+        logger.error("Connection Failed : %s", reason_code)
 
 
 def on_message(client, userdata, msg):
@@ -126,7 +107,7 @@ def on_message(client, userdata, msg):
 
 
 def start_subscriber():
-    client = mqtt.Client()
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 
     client.on_connect = on_connect
     client.on_message = on_message

@@ -49,31 +49,31 @@ class RecoveryFallbackTests(TestCase):
             assert updated.status == "http_sent"
             assert updated.attempts == 2
 
-        def test_attempts_threshold_triggers_http_recovery(self):
-            site = Site.objects.create(site_name="Test Site 2")
-            aisle = AisleGroup.objects.create(site=site, aisle_grp_id=99, aisleGroupName="A2")
+    def test_attempts_threshold_triggers_http_recovery(self):
+        site = Site.objects.create(site_name="Test Site 2")
+        aisle = AisleGroup.objects.create(site=site, aisle_grp_id=99, aisleGroupName="A2")
 
-            # create a RecoveryAttempt with attempts at threshold
-            attempt = RecoveryAttempt.objects.create(aisle_group=aisle, status="published", attempts=3)
+        # create a RecoveryAttempt with attempts at threshold
+        attempt = RecoveryAttempt.objects.create(aisle_group=aisle, status="published", attempts=3)
 
-            msg = Mock()
-            msg.topic = "/prefix/sync/whatever"
-            message = "missed:1, aisle:99"
+        msg = Mock()
+        msg.topic = "/prefix/sync/whatever"
+        message = "missed:1, aisle:99"
 
-            mock_recover_cls2 = Mock()
-            mock_recover_inst2 = Mock()
-            mock_recover_cls2.return_value = mock_recover_inst2
-            mock_recover_inst2.recover_data_from_odroid.return_value = Mock()
-            forward_resp2 = Mock()
-            forward_resp2.json.return_value = {"status": "ok"}
-            mock_recover_inst2.send_data_to_server.return_value = forward_resp2
+        mock_recover_cls2 = Mock()
+        mock_recover_inst2 = Mock()
+        mock_recover_cls2.return_value = mock_recover_inst2
+        mock_recover_inst2.recover_data_from_odroid.return_value = Mock()
+        forward_resp2 = Mock()
+        forward_resp2.json.return_value = {"status": "ok"}
+        mock_recover_inst2.send_data_to_server.return_value = forward_resp2
 
-            with patch("wareApp.gateway.recovery.RecoverDataGateway", mock_recover_cls2):
-                with patch.object(recovery, "ODROID_API_URL", "http://odroid"):
-                    with patch.object(recovery, "SERVER_API_URL", "http://server"):
-                        res = recovery.handle_sync_message(None, msg, message, ["METER"], "consumption", site)
+        with patch("wareApp.gateway.recovery.RecoverDataGateway", mock_recover_cls2):
+            with patch.object(recovery, "ODROID_API_URL", "http://odroid"):
+                with patch.object(recovery, "SERVER_API_URL", "http://server"):
+                    res = recovery.handle_sync_message(None, msg, message, ["METER"], "consumption", site)
 
-            assert res is True
-            mock_recover_cls2.assert_called_once()
-            updated2 = RecoveryAttempt.objects.get(pk=attempt.pk)
-            assert updated2.status in ("http_sent", "failed")
+        assert res is True
+        mock_recover_cls2.assert_called_once()
+        updated2 = RecoveryAttempt.objects.get(pk=attempt.pk)
+        assert updated2.status in ("http_sent", "failed")

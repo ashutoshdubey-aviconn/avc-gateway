@@ -35,5 +35,26 @@ def build_supply_time_payload(
     return f"Supply_Source :{power_source},Runtime :{load_time},Last_runtime_cumulative :{current_load_time_cumulative},Message_time :{created}"
 
 
-def build_consumption_payload(time_difference_in_readings: float, new_unit_consumption: float) -> str:
-    return f"Consumption_time_in_sec :{time_difference_in_readings},Unit_consumption :{new_unit_consumption},Rc :1"
+def build_consumption_payload(
+    time_difference_in_readings: float,
+    new_unit_consumption: float,
+    message_time,
+    leg_meter_reading: str,
+    current_hour_total: float,
+    aisle_group_id: int | str,
+    gw_total_cumulative: float,
+    previous_hour_total: float,
+) -> str:
+    """Consumption state payload; field names/order match legacy ``main``."""
+    return (
+        f"Consumption_time_in_sec :{time_difference_in_readings}"
+        f",Unit_consumption :{new_unit_consumption}"
+        f",saving :0.0"
+        f",Message_time :{message_time}"
+        f",Leg_Meter_Reading :{leg_meter_reading}"
+        f",Current_Hour_total_consumption :{current_hour_total}"
+        f",AisleGrp_id :{aisle_group_id}"
+        f",GW_Total_Cumulative :{gw_total_cumulative}"
+        f",Previous_hour_total_consumption :{previous_hour_total}"
+        f",Rc :1"
+    )

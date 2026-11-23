@@ -20,11 +20,13 @@ class RouterRecoveryTests(TestCase):
         assert normalize_payload(b"hello") == "hello"
 
     def test_parse_mqtt_topic_basic(self):
-        parsed = parse_mqtt_topic("/asem/aviconn/123/some/other/topic/meter_power_voltage/consumption")
-        # note: parse_mqtt_topic maps parts[6] -> message_for and parts[7] -> msg_subtype
+        parsed = parse_mqtt_topic("/asem/aviconn/123/gw01/out/meter_power_voltage/localstate")
+        # legacy layout: [3] location, [4] gateway, [6] message_for, [7] subtype
         assert parsed.get("location_id") == 123
-        assert parsed.get("message_for") == "topic"
-        assert parsed.get("msg_subtype") == "meter_power_voltage"
+        assert parsed.get("gateway_id") == "gw01"
+        assert parsed.get("message_for") == "meter_power_voltage"
+        assert parsed.get("msg_type") == ["meter", "power", "voltage"]
+        assert parsed.get("msg_subtype") == "localstate"
 
     def test_route_ignores_state_topic(self):
         client = Mock()

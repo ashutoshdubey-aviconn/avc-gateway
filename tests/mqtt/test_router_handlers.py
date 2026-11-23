@@ -22,7 +22,7 @@ class RouterHandlerInvocationTests(TestCase):
         user = User.objects.create(username="tester")
         site = Site.objects.create(site_name="s1", site_type=1, customer=user)
         site_id = site.id
-        topic = f"x/y/z/{site_id}/a/b/METER_ABC"
+        topic = f"/Acclivate/iOmniControl/{site_id}/HGW/out/METER_1_2_L3_4_1_0/state"
         msg = DummyMsg(topic, payload=b"123")
 
         with patch("wareApp.mqtt.router.handle_meter_connection") as meter_conn, patch(

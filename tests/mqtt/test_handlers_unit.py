@@ -2,9 +2,8 @@
 Copied tests from mqtt/tests; updated to import wareApp modules.
 """
 
-from datetime import timezone
-
 from django.test import TestCase
+from django.utils import timezone
 
 
 class DummyClient:

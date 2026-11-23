@@ -25,7 +25,7 @@ class RouterTests(TestCase):
         self.assertIsNone(result)
 
     def test_route_message_with_meter_type_runs_handlers(self):
-        topic = f"x/y/z/{self.site.id}/a/b/METER_ABC"
+        topic = f"/Acclivate/iOmniControl/{self.site.id}/HGW/out/METER_1_2_L3_4_1_0/state"
         msg = DummyMsg(topic, payload=b"123")
         result = route_message(None, msg)
         self.assertIsNone(result)

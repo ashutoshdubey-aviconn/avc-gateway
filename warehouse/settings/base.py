@@ -115,6 +115,10 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_ENABLE_UTC = False
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+# Local MQTT broker on the gateway (legacy main used 127.0.0.1:5003)
+MQTT_BROKER_HOST = config("MQTT_BROKER_HOST", default="127.0.0.1")
+MQTT_BROKER_PORT = config("MQTT_BROKER_PORT", default=5003, cast=int)
 LOG_DIR = os.path.join(PROJECT_ROOT, "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
 

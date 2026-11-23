@@ -23,3 +23,6 @@ HTTP_RECOVERY_MQTT_HOST = "127.0.0.1"
 HTTP_RECOVERY_MQTT_PORT = 5003
 HTTP_RECOVERY_SYNC_TOPIC = "/test/sync/topic"
 HTTP_RECOVERY_RECOVERY_TOPIC = "/test/recovery/topic"
+
+# Do not pace recovery publishes in tests
+RECOVERY_HOURLY_PUBLISH_DELAY_SECONDS = 0

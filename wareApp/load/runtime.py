@@ -6,6 +6,7 @@ import logging
 from datetime import datetime
 
 import paho.mqtt.client as mqtt
+from django.db.models import F
 from django.utils import timezone
 
 from wareApp.constants.topics import supply_time_state_topic
@@ -66,8 +67,7 @@ def handle_load_time(
                 )
                 load_time = current_load_time_cumulative - previous_load_time_cumulative
                 if last_load_time_entry.exists():
-                    current = last_load_time_entry[0]
-                    last_load_time_entry.update(hourly_run_time=current.hourly_run_time + load_time)
+                    last_load_time_entry.update(hourly_run_time=F("hourly_run_time") + load_time)
                     last_load_time_cumulative.update(
                         previous_reading_value=current_load_time_cumulative,
                         updated_on=current_time,

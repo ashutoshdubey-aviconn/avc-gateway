@@ -15,10 +15,12 @@ Including another URLconf
 """
 
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    # HTTP recovery: POST /api/sync/recovery/data/ (see HTTP_RECOVERY_ODROID_API_URL)
+    path("api/", include("wareApp.http_recovery.urls")),
 ]
 
 # mqtt_client1.apply_async(queue="queue1")

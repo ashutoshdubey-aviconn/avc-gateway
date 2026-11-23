@@ -56,15 +56,21 @@ def handle_remote_access(client: mqtt.Client, msg: mqtt.MQTTMessage, message: st
         except Exception:
             logger.exception("Failed to start autossh")
 
-        count = 0
-        while count < autossh_retry_count:
-            time.sleep(5)
+        def autossh_running() -> bool:
             try:
-                status = subprocess.check_output(["pgrep", "autossh"]).decode().split("\n")[0]
+                return subprocess.check_output(["pgrep", "autossh"]).decode().split("\n")[0] != ""
             except Exception:
-                status = ""
-            if status != "":
+                return False
+
+        started = False
+        count = 0
+        while True:
+            time.sleep(5)
+            if autossh_running():
+                started = True
                 logger.info("Autossh started successfully.")
+                break
+            if count >= autossh_retry_count:
                 break
             logger.info("Retrying autossh")
             try:
@@ -72,7 +78,7 @@ def handle_remote_access(client: mqtt.Client, msg: mqtt.MQTTMessage, message: st
             except Exception:
                 logger.exception("Retry autossh failed")
             count += 1
-        if count >= autossh_retry_count:
+        if not started:
             try:
                 Rssh_port_check = (
                     subprocess.check_output(

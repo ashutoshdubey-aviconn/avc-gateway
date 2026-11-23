@@ -1,8 +1,9 @@
-"""For actuall production just enable them and the api will actually work"""
+"""HTTP recovery API: hourly consumption for one aisle group since a given hour."""
 
 import logging
 from datetime import datetime, timedelta
 
+from django.conf import settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny
@@ -11,7 +12,7 @@ from rest_framework.views import APIView
 
 from wareApp.models import AisleGroup, HomeGatewayId, HourlySiteReading, Site
 
-from .config import RECOVERY_TOPIC
+from .config import get_recovery_topic
 from .serializers import RecoveryRequestSerializer
 from .subscribers import DecodeMessage
 
@@ -69,8 +70,11 @@ class GetHourlyRecoveryData(APIView):
             second=0,
         )
 
-        # Return timezone-aware datetime using project's current timezone
-        return timezone.make_aware(naive, timezone.get_current_timezone())
+        # Must match timezone.now(): naive when USE_TZ=False (this project),
+        # aware otherwise. Mixing the two raises TypeError on comparison.
+        if settings.USE_TZ:
+            return timezone.make_aware(naive, timezone.get_current_timezone())
+        return naive
 
     def post(self, request):
         try:
@@ -109,14 +113,14 @@ class GetHourlyRecoveryData(APIView):
 
                 cumulative_consumption = self._build_cumulative_response(aisle_group_id)
 
-                if recovery.exists():
+                if recovery.exists() and cumulative_consumption is not None:
                     _api_response = self._build_api_response(recovery, aisle_group_id)
 
                     return Response(
                         {
                             "status": 200,
                             "Recovery Payload": [
-                                RECOVERY_TOPIC,
+                                get_recovery_topic(),
                                 cumulative_consumption[0],
                                 cumulative_consumption[2],
                                 _api_response,

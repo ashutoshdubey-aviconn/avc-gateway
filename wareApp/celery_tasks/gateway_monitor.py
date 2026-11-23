@@ -7,26 +7,7 @@ from celery import shared_task
 from django.conf import settings
 from django.utils import timezone
 
-# tenacity is optional at import time; provide no-op fallbacks if unavailable
-try:
-    from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_fixed
-except Exception:  # pragma: no cover - fallback for environments without tenacity
-
-    def retry(*a, **k):
-        def _dec(f):
-            return f
-
-        return _dec
-
-    def retry_if_exception_type(*a, **k):
-        return None
-
-    def stop_after_attempt(*a, **k):
-        return None
-
-    def wait_fixed(*a, **k):
-        return None
-
+from wareApp.utils.retry import retry
 
 logger = logging.getLogger("wareApp.gateway")
 
@@ -82,12 +63,7 @@ class ResponseAPI:
     def __init__(self):
         self.session = requests.Session()
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_fixed(3),
-        retry=retry_if_exception_type((requests.exceptions.RequestException, requests.exceptions.HTTPError)),
-        reraise=True,
-    )
+    @retry(attempts=3, delay_seconds=3, exceptions=(requests.exceptions.RequestException,))
     def trigger_server_email_service(self, payload):
         resp = self.session.post(url=self.SERVER_URL, json=payload, timeout=10)
         resp.raise_for_status()

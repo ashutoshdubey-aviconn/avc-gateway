@@ -1,11 +1,15 @@
 """
-Module wareApp.energy.meter (migrated)
+Meter connection state and energy consumption handlers.
+
+Behaviour and published payloads match the legacy ``mqtt_client1`` on ``main``.
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import paho.mqtt.client as mqtt
+from django.db import transaction
+from django.db.models import F
 
 from wareApp.constants.topics import consumption_state_topic
 from wareApp.models import (
@@ -16,7 +20,11 @@ from wareApp.models import (
     Site,
     SmartEnergyDevices,
 )
-from wareApp.utils.helpers import publish_status
+from wareApp.utils.helpers import (
+    get_default_site_id,
+    get_home_gateway_hgw_id,
+    publish_status,
+)
 from wareApp.utils.payload import build_consumption_payload
 
 logger = logging.getLogger(__name__)
@@ -32,9 +40,68 @@ def handle_meter_connection(
     if message not in {"Disconnected", "Connected"}:
         return False
 
-    topictosend = msg.topic.replace("localstate", "state").replace("asem", "Acclivate")
-    client.publish(topictosend, message, qos=0, retain=False)
+    topic = msg.topic
+    # Only forward local state topics. Re-publishing a topic we are subscribed
+    # to (e.g. an already-forwarded ".../state") would loop forever.
+    if "localstate" not in topic and "/asem/" not in topic:
+        return True
+
+    topictosend = topic.replace("localstate", "state").replace("asem", "Acclivate")
+    if topictosend != topic:
+        client.publish(topictosend, message, qos=0, retain=False)
     return True
+
+
+def hour_bounds(current_time: datetime) -> tuple[datetime, datetime]:
+    lower = current_time.replace(minute=0, second=0, microsecond=0)
+    upper = current_time.replace(minute=59, second=59, microsecond=0)
+    return lower, upper
+
+
+def apply_consumption(
+    site: Site,
+    aisle_groups,
+    leg_id,
+    new_unit_consumption: float,
+    current_time: datetime,
+    lower: datetime,
+    upper: datetime,
+) -> None:
+    """Add ``new_unit_consumption`` to the hourly, daily and cumulative totals.
+
+    Uses ``F()`` expressions so concurrent writers cannot lose updates.
+    """
+    hourly_qs = HourlySiteReading.objects.filter(
+        associated_Site=site,
+        leg_id=leg_id,
+        reading_from__gte=lower,
+        reading_from__lte=upper,
+    )
+    if not hourly_qs.update(unit_consumption=F("unit_consumption") + new_unit_consumption):
+        HourlySiteReading.objects.create(
+            associated_Site=site,
+            aisle_group=aisle_groups.first(),
+            leg_id=leg_id,
+            unit_consumption=new_unit_consumption,
+            reading_from=lower,
+            reading_to=upper,
+        )
+
+    aisle_groups.update(cumulative_consumption=F("cumulative_consumption") + new_unit_consumption)
+
+    daily_qs = DailySiteReading.objects.filter(
+        associated_Site=site,
+        leg_id=leg_id,
+        reading_for=current_time.date(),
+    )
+    if not daily_qs.update(unit_consumption=F("unit_consumption") + new_unit_consumption):
+        DailySiteReading.objects.create(
+            associated_Site=site,
+            aisle_group=aisle_groups.first(),
+            leg_id=leg_id,
+            unit_consumption=new_unit_consumption,
+            reading_for=current_time.date(),
+        )
 
 
 def handle_meter_energy(
@@ -53,111 +120,87 @@ def handle_meter_energy(
     except (TypeError, ValueError):
         return True
 
-    dateHourLowerLimitCheck = current_time.replace(
-        hour=current_time.hour,
-        minute=0,
-        second=0,
-        microsecond=0,
-    )
-    dateHourUpperLimitCheck = current_time.replace(
-        hour=current_time.hour,
-        minute=59,
-        second=59,
-        microsecond=0,
-    )
-
-    meter_reading_entry = MeterReadings.objects.filter(reading_of=message_for)
     device = SmartEnergyDevices.objects.filter(topic=message_for).first()
     if not device:
+        logger.warning("No SmartEnergyDevices entry for %s", message_for)
         return True
 
     leg_id = device.leg_id
-    aisle_grp = AisleGroup.objects.filter(aisle_grp_id=leg_id)
-    if not aisle_grp.exists():
+    aisle_groups = AisleGroup.objects.filter(aisle_grp_id=leg_id)
+    if not aisle_groups.exists():
+        logger.warning("No AisleGroup for leg id %s", leg_id)
         return True
-    aisle_group = aisle_grp.first()
 
-    if not meter_reading_entry.exists():
-        MeterReadings.objects.create(
-            local_meterId=int(msg_type[4]) if len(msg_type) > 4 else 0,
-            reading_for=0,
-            reading_of=message_for,
-            previous_reading_value=str(message),
+    site_id = get_default_site_id()
+    gw_hgw_id = get_home_gateway_hgw_id()
+    if site_id is None or gw_hgw_id is None:
+        logger.warning("Missing site or home gateway id for consumption topic")
+        return True
+    topictosend = consumption_state_topic(site_id, gw_hgw_id)
+    lower, upper = hour_bounds(current_time)
+
+    with transaction.atomic():
+        meter_reading = MeterReadings.objects.select_for_update().filter(reading_of=message_for).first()
+        if meter_reading is None:
+            MeterReadings.objects.create(
+                local_meterId=int(msg_type[4]) if msg_type[4].isdigit() else 0,
+                reading_for=0,
+                reading_of=message_for,
+                previous_reading_value=str(message),
+                updated_on=current_time,
+            )
+            logger.info("Reference reading set for %s", message_for)
+            return True
+
+        previous_value = float(meter_reading.previous_reading_value)
+        if incoming_meter_reading < previous_value:
+            payload = (
+                "ERROR!!!  New meter reading for energy of aisle group id "
+                + str(leg_id)
+                + " is smaller than previous meter reading."
+            )
+            publish_status(client, topictosend, payload)
+            return True
+
+        new_unit_consumption = (incoming_meter_reading - previous_value) / 1000
+        time_difference_in_readings = 0.0
+        if meter_reading.updated_on is not None:
+            time_difference_in_readings = (current_time - meter_reading.updated_on).total_seconds()
+
+        apply_consumption(site, aisle_groups, leg_id, new_unit_consumption, current_time, lower, upper)
+        MeterReadings.objects.filter(pk=meter_reading.pk).update(
+            previous_reading_value=incoming_meter_reading,
             updated_on=current_time,
         )
-        return True
 
-    previous_reading = meter_reading_entry.first()
-    previous_value = float(previous_reading.previous_reading_value)
-    previous_updated_on = previous_reading.updated_on
-
-    from wareApp.utils.helpers import get_home_gateway_hgw_id
-
-    gw_hgw_id = get_home_gateway_hgw_id()
-    if gw_hgw_id is None:
-        logger.warning("Missing home gateway id for consumption topic")
-        return True
-    topictosend = consumption_state_topic(site.id, gw_hgw_id)
-
-    if incoming_meter_reading < previous_value:
-        payload = (
-            "ERROR!!!  New meter reading for energy of aisle group id "
-            + str(leg_id)
-            + " is smaller than previous meter reading."
+    current_hour = (
+        HourlySiteReading.objects.filter(
+            associated_Site=site, leg_id=leg_id, reading_from__gte=lower, reading_from__lte=upper
         )
-        publish_status(client, topictosend, payload)
-        return True
-
-    new_unit_consumption = (incoming_meter_reading - previous_value) / 1000
-
-    hourly_entry = HourlySiteReading.objects.filter(
-        associated_Site=site,
-        leg_id=leg_id,
-        reading_from__gte=dateHourLowerLimitCheck,
-        reading_from__lte=dateHourUpperLimitCheck,
+        .values_list("unit_consumption", flat=True)
+        .first()
     )
-    daily_entry = DailySiteReading.objects.filter(
-        associated_Site=site,
-        leg_id=leg_id,
-        reading_for=current_time.date(),
-    )
-
-    if hourly_entry.exists():
-        hourly_object = hourly_entry.first()
-        hourly_entry.update(unit_consumption=hourly_object.unit_consumption + new_unit_consumption)
-    else:
-        HourlySiteReading.objects.create(
+    previous_hour = (
+        HourlySiteReading.objects.filter(
             associated_Site=site,
-            aisle_group=aisle_group,
             leg_id=leg_id,
-            unit_consumption=new_unit_consumption,
-            reading_from=dateHourLowerLimitCheck,
-            reading_to=dateHourUpperLimitCheck,
+            reading_from__gte=lower - timedelta(hours=1),
+            reading_from__lte=upper - timedelta(hours=1),
         )
-
-    aisle_group.cumulative_consumption += new_unit_consumption
-    aisle_group.save(update_fields=["cumulative_consumption"])
-    meter_reading_entry.update(
-        previous_reading_value=incoming_meter_reading,
-        updated_on=current_time,
+        .values_list("unit_consumption", flat=True)
+        .first()
     )
+    gw_total_cumulative = aisle_groups.values_list("cumulative_consumption", flat=True).first()
 
-    if daily_entry.exists():
-        daily_object = daily_entry.first()
-        daily_entry.update(unit_consumption=daily_object.unit_consumption + new_unit_consumption)
-    else:
-        DailySiteReading.objects.create(
-            associated_Site=site,
-            aisle_group=aisle_group,
-            leg_id=leg_id,
-            unit_consumption=new_unit_consumption,
-            reading_for=current_time.date(),
-        )
-
-    time_difference_in_readings = 0.0
-    if previous_updated_on is not None:
-        time_difference_in_readings = (current_time - previous_updated_on).total_seconds()
-
-    payload = build_consumption_payload(time_difference_in_readings, new_unit_consumption)
+    payload = build_consumption_payload(
+        time_difference_in_readings=time_difference_in_readings,
+        new_unit_consumption=new_unit_consumption,
+        message_time=current_time,
+        leg_meter_reading=f"{msg_type[3]}_{message}",
+        current_hour_total=current_hour if current_hour is not None else new_unit_consumption,
+        aisle_group_id=leg_id,
+        gw_total_cumulative=gw_total_cumulative,
+        previous_hour_total=previous_hour if previous_hour is not None else 0.0,
+    )
     publish_status(client, topictosend, payload)
     return True

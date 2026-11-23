@@ -1,19 +1,21 @@
 """
-Module wareApp.energy.apparent_enery (migrated)
+Apparent energy handler (legacy ``APPARENT`` block of ``mqtt_client1``).
+
+Updates hourly/daily/cumulative consumption like the energy handler but does
+not publish anything, matching legacy behaviour.
 """
 
+import logging
 from datetime import datetime
 from typing import Optional
 
 import paho.mqtt.client as mqtt
+from django.db import transaction
 
-from wareApp.models import (
-    AisleGroup,
-    DailySiteReading,
-    HourlySiteReading,
-    MeterReadings,
-    SmartEnergyDevices,
-)
+from wareApp.energy.meter import apply_consumption, hour_bounds
+from wareApp.models import AisleGroup, MeterReadings, SmartEnergyDevices
+
+logger = logging.getLogger(__name__)
 
 
 def handle_apparent(
@@ -33,73 +35,37 @@ def handle_apparent(
     except (TypeError, ValueError):
         return True
 
-    dateHourLowerLimitCheck = current_time.replace(
-        hour=current_time.hour,
-        minute=0,
-        second=0,
-        microsecond=0,
-    )
-    dateHourUpperLimitCheck = current_time.replace(
-        hour=current_time.hour,
-        minute=59,
-        second=59,
-        microsecond=0,
-    )
-    meter_reading_entry = MeterReadings.objects.filter(reading_of=message_for)
     device = SmartEnergyDevices.objects.filter(topic=message_for).first()
     if not device:
         return True
 
     leg_id = device.leg_id
-    aisle_grp = AisleGroup.objects.filter(aisle_grp_id=leg_id)
+    aisle_groups = AisleGroup.objects.filter(aisle_grp_id=leg_id)
+    if not aisle_groups.exists():
+        return True
 
-    if meter_reading_entry.exists():
-        previous_meter_reading_value = float(meter_reading_entry[0].previous_reading_value)
-        if incoming_meter_reading >= previous_meter_reading_value:
-            new_unit_consumption = (incoming_meter_reading - previous_meter_reading_value) / 1000
-            hourly_entry = HourlySiteReading.objects.filter(
-                associated_Site=(int(location_id) if location_id is not None else (getattr(site, "id", 0))),
-                leg_id=leg_id,
-                reading_from__gte=dateHourLowerLimitCheck,
-                reading_to__lte=dateHourUpperLimitCheck,
-            )
-            daily_entry = DailySiteReading.objects.filter(
-                associated_Site=(int(location_id) if location_id is not None else (getattr(site, "id", 0))),
-                leg_id=leg_id,
-                reading_for=current_time.date(),
-            )
-            if hourly_entry.exists():
-                hourly_entry.update(unit_consumption=hourly_entry.first().unit_consumption + new_unit_consumption)
-            else:
-                HourlySiteReading.objects.create(
-                    associated_Site=site,
-                    aisle_group=aisle_grp[0],
-                    leg_id=leg_id,
-                    unit_consumption=new_unit_consumption,
-                    reading_from=dateHourLowerLimitCheck,
-                    reading_to=dateHourUpperLimitCheck,
-                )
-            meter_reading_entry.update(
-                previous_reading_value=incoming_meter_reading,
+    lower, upper = hour_bounds(current_time)
+
+    with transaction.atomic():
+        meter_reading = MeterReadings.objects.select_for_update().filter(reading_of=message_for).first()
+        if meter_reading is None:
+            MeterReadings.objects.create(
+                local_meterId=int(msg_type[4]) if len(msg_type) > 4 and msg_type[4].isdigit() else 0,
+                reading_for=0,
+                reading_of=str(message_for),
+                previous_reading_value=str(message),
                 updated_on=current_time,
             )
-            aisle_grp.update(cumulative_consumption=aisle_grp[0].cumulative_consumption + new_unit_consumption)
-            if daily_entry.exists():
-                daily_entry.update(unit_consumption=daily_entry.first().unit_consumption + new_unit_consumption)
-            else:
-                DailySiteReading.objects.create(
-                    associated_Site=site,
-                    aisle_group=aisle_grp[0],
-                    leg_id=leg_id,
-                    unit_consumption=new_unit_consumption,
-                    reading_for=current_time.date(),
-                )
-    else:
-        MeterReadings.objects.create(
-            local_meterId=int(msg_type[4]) if len(msg_type) > 4 else 0,
-            reading_for=0,
-            reading_of=str(message_for),
-            previous_reading_value=str(message),
+            return True
+
+        previous_value = float(meter_reading.previous_reading_value)
+        if incoming_meter_reading < previous_value:
+            return True
+
+        new_unit_consumption = (incoming_meter_reading - previous_value) / 1000
+        apply_consumption(site, aisle_groups, leg_id, new_unit_consumption, current_time, lower, upper)
+        MeterReadings.objects.filter(pk=meter_reading.pk).update(
+            previous_reading_value=incoming_meter_reading,
             updated_on=current_time,
         )
     return True
