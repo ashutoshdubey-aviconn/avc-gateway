@@ -1,0 +1,27 @@
+# ASEM gateway Modbus meter reader (pymodbus -> local MQTT).
+# Replaces the pymodbus init.d script, which started the reader once and
+# never restarted it; pymodbus_service_check.py then rebooted the board.
+# Same script, venv and log file as before. Compatible with systemd 229.
+[Unit]
+Description=ASEM gateway Modbus meter reader
+After=mosquitto.service
+Wants=mosquitto.service
+
+[Service]
+Type=simple
+User=odroid
+Group=odroid
+SupplementaryGroups=dialout
+WorkingDirectory=/home/odroid/pymodbus
+ExecStartPre=/bin/sh /home/odroid/asem/current/app/deploy/gateway/bin/wait-for-clock 120
+# Shell redirect instead of StandardOutput=append: (needs systemd 240+).
+ExecStart=/bin/sh -c 'exec /home/odroid/pymodbus/venv/bin/python3 -u openhab_script.py >> /home/odroid/gateway-latest-code/pymodbusLogs/pymodbus.log 2>&1'
+Restart=always
+# No USB meter attached makes the script exit at once; retry every 30 s
+# instead of rebooting.
+RestartSec=30
+StartLimitInterval=0
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
