@@ -1,0 +1,24 @@
+# Runtime dependencies for the ODROID gateways (N2+, XU4, C1+).
+# No Celery, RabbitMQ client or PostgreSQL driver: the gateway runs the MQTT
+# clients under systemd and stores data in SQLite. Dev tools live in requirements.txt.
+Django==5.2
+asgiref==3.12.1
+sqlparse==0.5.5
+tzdata==2026.3
+djangorestframework==3.17.1
+django-cors-headers==4.9.0
+django-mptt==0.18.0
+django-js-asset==4.0.1
+django-extensions==4.1
+paho-mqtt==2.1.0
+python-decouple==3.8
+requests==2.34.2
+certifi==2026.7.22
+charset-normalizer==3.4.9
+idna==3.18
+urllib3==2.7.0
+prettytable==3.18.0
+wcwidth==0.8.2
+gunicorn==23.0.0
+packaging==26.2
+typing_extensions==4.16.0

@@ -27,7 +27,9 @@ def load_data_state_topic(site_id: int, gateway_id: int | str) -> str:
 
 
 def recovery_daily_consumption_topic(site_id: int, gateway_id: int | str) -> str:
-    return build_topic(site_id, gateway_id, "in", "recovery", "dailyConsumption", "state")
+    # The empty level ("//") is deliberate: field gateways have always published
+    # ".../recovery/dailyConsumption//state" and the cloud subscribes to that.
+    return build_topic(site_id, gateway_id, "in", "recovery", "dailyConsumption") + "//state"
 
 
 def recovery_hourly_consumption_topic(site_id: int, gateway_id: int | str) -> str:

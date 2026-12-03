@@ -224,14 +224,22 @@ class RecoveryTests(GatewayTestCase):
         handle_sync_message(
             client, None, "missed:10,aisle_group:5,last_entry:2026-11-23 11", ["sync"], "consumption", self.site, now
         )
-        daily = [p for t, p in client.published if "dailyConsumption" in t]
-        hourly = [p for t, p in client.published if "hourlyConsumption" in t]
-        self.assertEqual(len(daily), 1)
-        self.assertIn("Unit_consumptions : ERROR404,", daily[0])
-        self.assertEqual(len(hourly), 2)
-        self.assertIn("2026-11-23 11:00:00.000000,; Unit_consumptions : 1.25,", hourly[0])
-        self.assertIn("GW_total_cumulative : 9.5", hourly[0])
-        self.assertIn("ERROR404", hourly[1])
+        prefix = f"/Acclivate/iOmniControl/{self.site.id}/HGW1/in/recovery/"
+        self.assertEqual(
+            client.published,
+            [
+                (
+                    prefix + "dailyConsumption//state",
+                    "Aisle_group_id : 5; Recovery_Dates : 2026-11-23,; Unit_consumptions : ERROR404,"
+                    "; GW_Total_cumulative : 9.5",
+                ),
+                (
+                    prefix + "hourlyConsumption",
+                    "Aisle_group_id : 5; Recovery_Hours : 2026-11-23 11:00:00.000000,2026-11-23 12:00:00.000000,"
+                    "; Unit_consumptions : 1.25,ERROR404,; GW_total_cumulative : 9.5",
+                ),
+            ],
+        )
 
     def test_load_time_recovery_restored(self):
         from wareApp.gateway.recovery import handle_sync_message

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Wait up to $1 seconds (default 120) for NTP sync before the gateway services
+# write readings, so they are not stamped with a stale boot-time clock.
+# Never blocks forever: an offline site still starts, with a warning.
+# Works with timedatectl on Ubuntu 16.04 ("NTP synchronized") and newer
+# ("System clock synchronized").
+max=${1:-120}
+waited=0
+while [ "$waited" -lt "$max" ]; do
+    if timedatectl status 2>/dev/null | grep -qiE '(system clock|ntp) synchronized: yes'; then
+        exit 0
+    fi
+    sleep 5
+    waited=$((waited + 5))
+done
+echo "wait-for-clock: clock not synchronized after ${max}s, starting anyway" >&2
+exit 0

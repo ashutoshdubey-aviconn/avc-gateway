@@ -183,23 +183,26 @@ def _recover_consumption(client, message: str, site, current_time: datetime) -> 
             reading_for__lte=end_dt.date(),
         ).values_list("reading_for", "unit_consumption")
     )
-    daily_topic = recovery_daily_consumption_topic(site_id, gw_hgw_id)
+    # Field gateways send ONE daily message with every date comma-joined,
+    # then ONE hourly message with every hour comma-joined. Keep that format.
+    recovery_dates, daily_unit_consumptions = "", ""
     day = start_dt.date()
     while day <= end_dt.date():
         value = daily.get(day)
-        msg_payload = (
-            "Aisle_group_id : "
-            + aisle_group_id_str
-            + "; Recovery_Dates : "
-            + day.strftime("%Y-%m-%d")
-            + ","
-            + "; Unit_consumptions : "
-            + (f"{value}," if value is not None else "ERROR404,")
-            + "; GW_Total_cumulative : "
-            + str(gw_total_cumulative)
-        )
-        client.publish(daily_topic, msg_payload, qos=0, retain=False)
+        recovery_dates += day.strftime("%Y-%m-%d") + ","
+        daily_unit_consumptions += f"{value}," if value is not None else "ERROR404,"
         day += timedelta(days=1)
+    msg_payload = (
+        "Aisle_group_id : "
+        + aisle_group_id_str
+        + "; Recovery_Dates : "
+        + recovery_dates
+        + "; Unit_consumptions : "
+        + daily_unit_consumptions
+        + "; GW_Total_cumulative : "
+        + str(gw_total_cumulative)
+    )
+    client.publish(recovery_daily_consumption_topic(site_id, gw_hgw_id), msg_payload, qos=0, retain=False)
 
     # Hourly consumption: one query for the whole range.
     hour = start_dt.replace(minute=0, second=0, microsecond=0)
@@ -212,24 +215,26 @@ def _recover_consumption(client, message: str, site, current_time: datetime) -> 
     ).values_list("reading_from", "unit_consumption"):
         hourly.setdefault(reading_from.replace(minute=0, second=0, microsecond=0), unit)
 
-    hourly_topic = recovery_hourly_consumption_topic(site_id, gw_hgw_id)
+    recovery_hours, hourly_unit_consumptions = "", ""
     while hour <= end_hour:
         value = hourly.get(hour)
-        msg_payload = (
-            "Aisle_group_id : "
-            + aisle_group_id_str
-            + "; Recovery_Hours : "
-            + hour.strftime("%Y-%m-%d %H:%M:%S.%f")
-            + ","
-            + "; Unit_consumptions : "
-            + (f"{value}," if value is not None else "ERROR404,")
-            + "; GW_total_cumulative : "
-            + str(gw_total_cumulative)
-        )
-        client.publish(hourly_topic, msg_payload, qos=0, retain=False)
+        recovery_hours += hour.strftime("%Y-%m-%d %H:%M:%S.%f") + ","
+        hourly_unit_consumptions += f"{value}," if value is not None else "ERROR404,"
         hour += timedelta(hours=1)
-        if hour <= end_hour and HOURLY_PUBLISH_DELAY_SECONDS:
-            time.sleep(HOURLY_PUBLISH_DELAY_SECONDS)
+    msg_payload = (
+        "Aisle_group_id : "
+        + aisle_group_id_str
+        + "; Recovery_Hours : "
+        + recovery_hours
+        + "; Unit_consumptions : "
+        + hourly_unit_consumptions
+        + "; GW_total_cumulative : "
+        + str(gw_total_cumulative)
+    )
+    client.publish(recovery_hourly_consumption_topic(site_id, gw_hgw_id), msg_payload, qos=0, retain=False)
+    if HOURLY_PUBLISH_DELAY_SECONDS:
+        # Legacy paced consecutive aisle-group recoveries by 2 s.
+        time.sleep(HOURLY_PUBLISH_DELAY_SECONDS)
 
     logger.info("Hourly consumption for aisle group %s synced (attempt %s).", aisle_group_id_str, attempt.pk)
 

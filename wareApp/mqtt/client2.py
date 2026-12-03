@@ -4,8 +4,9 @@ MQTT client 2: control messages (remote access and data recovery sync).
 Runs separately from client 1 so a long recovery does not delay meter data.
 """
 
+import logging
+
 import paho.mqtt.client as mqtt
-from celery.utils.log import get_task_logger
 
 from wareApp.constants.mqtt import (
     BROKER_HOST,
@@ -15,7 +16,7 @@ from wareApp.constants.mqtt import (
 )
 from wareApp.mqtt.router import route_control_message
 
-logger = get_task_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 def start_client() -> None:

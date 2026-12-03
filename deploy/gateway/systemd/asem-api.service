@@ -1,0 +1,19 @@
+# ASEM gateway HTTP API (HTTP recovery endpoint), localhost only.
+# Replaces the django-runserver init.d script (which listened on 0.0.0.0:8005).
+[Unit]
+Description=ASEM gateway HTTP API
+After=network-online.target
+
+[Service]
+Type=simple
+User=odroid
+Group=odroid
+EnvironmentFile=/home/odroid/asem/gateway.env
+WorkingDirectory=/home/odroid/asem/current/app
+ExecStart=/home/odroid/asem/current/venv/bin/gunicorn warehouse.wsgi:application --bind 127.0.0.1:8005 --workers 1 --threads 2 --timeout 60
+Restart=always
+RestartSec=5
+StartLimitInterval=0
+
+[Install]
+WantedBy=multi-user.target

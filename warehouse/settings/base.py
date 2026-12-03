@@ -73,16 +73,40 @@ WSGI_APPLICATION = "warehouse.wsgi.application"
 
 AUTH_USER_MODEL = "wareApp.User"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": config("DB_NAME"),
-        "USER": config("DB_USER"),
-        "PASSWORD": config("DB_PASSWORD"),
-        "HOST": config("DB_HOST"),
-        "PORT": config("DB_PORT", cast=int),
+DB_ENGINE = config("DB_ENGINE", default="postgresql").strip().lower()
+
+if DB_ENGINE == "sqlite":
+    # Gateway database. WAL lets the API read while the MQTT services write;
+    # synchronous=FULL makes each commit durable across power loss;
+    # IMMEDIATE takes the write lock at BEGIN, so two writers queue instead
+    # of failing with "database is locked" halfway through a transaction.
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": config("DB_PATH", default=os.path.join(os.path.dirname(BASE_DIR), "db.sqlite3")),
+            "OPTIONS": {
+                "timeout": 30,
+                "transaction_mode": "IMMEDIATE",
+                "init_command": (
+                    "PRAGMA journal_mode=WAL;"
+                    "PRAGMA synchronous=FULL;"
+                    "PRAGMA foreign_keys=ON;"
+                    "PRAGMA busy_timeout=30000;"
+                ),
+            },
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": config("DB_NAME"),
+            "USER": config("DB_USER"),
+            "PASSWORD": config("DB_PASSWORD"),
+            "HOST": config("DB_HOST"),
+            "PORT": config("DB_PORT", cast=int),
+        }
+    }
 
 LANGUAGE_CODE = "en-us"
 
@@ -119,7 +143,7 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # Local MQTT broker on the gateway (legacy main used 127.0.0.1:5003)
 MQTT_BROKER_HOST = config("MQTT_BROKER_HOST", default="127.0.0.1")
 MQTT_BROKER_PORT = config("MQTT_BROKER_PORT", default=5003, cast=int)
-LOG_DIR = os.path.join(PROJECT_ROOT, "logs")
+LOG_DIR = config("LOG_DIR", default=os.path.join(PROJECT_ROOT, "logs"))
 os.makedirs(LOG_DIR, exist_ok=True)
 
 LOGGING = {

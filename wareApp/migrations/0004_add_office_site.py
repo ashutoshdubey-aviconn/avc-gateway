@@ -9,10 +9,16 @@ Top-level classes:
 - Migration
 """
 
+import os
+
 from django.db import migrations
 
 
 def create_office_site(apps, schema_editor):
+    # Opt-in only. Seeding site 164 on every gateway made Site.objects.first()
+    # return "office" instead of the gateway's real site, breaking its topics.
+    if os.environ.get("SEED_OFFICE_SITE", "").lower() not in ("1", "true", "yes"):
+        return
     Site = apps.get_model("wareApp", "Site")
     HomeGatewayId = apps.get_model("wareApp", "HomeGatewayId")
 
