@@ -107,11 +107,11 @@ and ship them inside the bundle. Gateways never run `pip` against PyPI.
 
 | Trap | Affects | Handling |
 |---|---|---|
-| systemd < 239 has no `systemd-time-wait-sync` | 16.04, 18.04 | Our own `ExecStartPre=/opt/asem/bin/wait-for-clock` (reads the RTC with `hwclock -s`, then waits up to N min for NTP; records "clock_unsynced" if it times out instead of blocking forever) |
+| systemd < 239 has no `systemd-time-wait-sync` | 16.04, 18.04 | Our own `ExecStartPre=wh-project/deploy/gateway/bin/wait-for-clock` (waits up to 2 min for NTP, then starts anyway with a warning instead of blocking forever) |
 | systemd 229 lacks newer directives (`StartLimitIntervalSec` under `[Unit]`, sandboxing options) | 16.04 | Unit templates use only directives available in 229. Test-load each unit with `systemd-analyze verify` on a 16.04 image |
 | mosquitto 1.4 vs 2.0 config differences (2.0 needs an explicit listener; `allow_anonymous` defaults change) | all | Render `asem.conf` from a template per broker version; always use `listener 5003 127.0.0.1` |
 | OpenSSL 1.0.2 cannot verify Ed25519 | 16.04 | Sign releases with ECDSA P-256 and verify with `openssl dgst -sha256 -verify` (works on 1.0.2 through 3.0) |
-| Old CA bundle on 16.04 (Let's Encrypt chain change in 2021) | 16.04 | Updater calls `curl --cacert /opt/asem/etc/update-ca.pem`, a CA file we ship and control |
+| Old CA bundle on 16.04 (Let's Encrypt chain change in 2021) | 16.04 | Updater calls `curl --cacert` with a CA file shipped in the release, a CA file we ship and control |
 | Ansible ≥ 2.17 needs target Python ≥ 3.7; 16.04 has 3.5 | 16.04, 18.04 | Install and update are a plain POSIX sh script plus tar. Ansible is optional, not required |
 | pymodbus 2.5.2 on Python 3.12 is untested | all | Phase 2 keeps the meter reader on its current venv, managed only by a new systemd unit. Move it to the bundled Python after a bench test with a real meter |
 | Kernel 4.9 (N2+) and 3.10/4.14 (C1+/XU4) | all | Nothing in the stack needs newer kernel features. Avoid io_uring and similar in dependencies |
@@ -126,29 +126,33 @@ the need. Re-image an XU4 to 20.04 when someone is on site anyway. C1+
 
 ## 5. Target layout on every gateway
 
+The code stays at the path every gateway already uses, so people, scripts
+and habits keep working. `wh-project` becomes a link to the active release.
+
 ```
-/opt/asem/
-  releases/2027.01.0/           # one dir per version, read-only after install
-    python/                     # bundled CPython 3.12 for this arch
-    app/                        # Django project (new layout: warehouse/, wareApp/)
-    VERSION, SHA256SUMS
-  current -> releases/2027.01.0 # atomic symlink switch
-  bin/  wait-for-clock, healthcheck, asem-update
-/etc/asem/gateway.env           # SITE_ID, HGW_ID, prefixes, tunnel port — the ONLY per-device file
-/var/lib/asem/db.sqlite3        # WAL, synchronous=FULL
-/var/lib/asem/backups/          # nightly .backup, keep 7
-/var/lib/mosquitto/             # persistence ON
-/var/log/asem/                  # or journald only
+/home/odroid/gateway-latest-code/
+  wh-project -> releases/2026.12.03-…   # same path as today: manage.py, venv/, .env
+  releases/<version>/                   # one folder per release (code + its own venv)
+  releases/legacy-wh-project/           # the old Celery code, kept for rollback
+  data/db.sqlite3                       # WAL, synchronous=FULL; kept across releases
+  data/backups/                         # copy taken before every migration
+  gateway.env                           # this gateway's settings (also wh-project/.env)
+  logs/                                 # app logs (mqtt, recovery, system)
+  celerylogs/, pymodbusLogs/, *.sh      # unchanged
+/var/lib/mosquitto/                     # persistence ON (separate step)
 ```
+
+On the XU4 and C1+, each release folder also carries the bundled Python 3.12
+(`releases/<version>/python/`) and its venv is built from that.
 
 | Old path / mechanism | New |
 |---|---|
-| `wh-project/warehouse/wareApp`, `warehouse/settings.py` | `/opt/asem/current/app`, `warehouse/settings/production.py` + `/etc/asem/gateway.env` |
-| `venv/` built with system Python | `/opt/asem/current/python` |
-| PostgreSQL `warehouse` DB | `/var/lib/asem/db.sqlite3` (one-time migration, Postgres data kept for rollback) |
-| `celery-worker` init.d + RabbitMQ | `asem-mqtt@data.service`, `asem-mqtt@control.service` |
-| `django-runserver` on 0:8005 | `asem-api.service` on 127.0.0.1:8005 (only if the HTTP recovery fallback is kept) |
-| `pymodbus` init.d | `asem-meter.service` (same script/venv at first) |
+| `wh-project/warehouse/wareApp`, `warehouse/settings.py` | same `wh-project` path (link to the release): `wareApp/`, `warehouse/settings/production.py` + `gateway.env` |
+| `venv/` built with system Python | `wh-project/venv` (system Python 3.10 on N2+, bundled 3.12 on XU4/C1+) |
+| PostgreSQL `warehouse` DB | `gateway-latest-code/data/db.sqlite3` (one-time migration, Postgres data kept for rollback) |
+| `celery-worker` init.d + RabbitMQ | `celery-worker.service` (same name, native systemd unit): both MQTT clients, `manage.py run_mqtt --role all`, no Celery |
+| `django-runserver` on 0:8005 | `django-runserver.service` (same name): gunicorn on 127.0.0.1:8005 |
+| `pymodbus` init.d | `pymodbus.service` (same name, same script/venv/log), restarted when it stops |
 | `@reboot autossh.sh` | `asem-tunnel.service` (autossh, `Restart=always`, key auth only) |
 | `checkCeleryThreads`, `pymodbus_service_check`, `gateway-restart`, `rabbitmq_health_check` | `asem-health.timer` with an escalation ladder (6.2) |
 | Weekly reboot, 3-hourly router reboot | Removed, or made conditional (decision for you, 8) |
@@ -159,15 +163,18 @@ the need. Re-image an XU4 to 20.04 when someone is on site anyway. C1+
 
 ### 6.1 Units
 
-- `asem-mqtt@.service`: `ExecStartPre=wait-for-clock`, `ExecStart=python manage.py run_mqtt --role %i`, `Restart=always`, `RestartSec=5`, `WatchdogSec=120` (app sends `WATCHDOG=1` from the MQTT loop), `MemoryMax=` where the systemd version supports it.
-- `asem-meter.service`: `Restart=always`. When no serial port is present it waits and retries instead of crash-looping.
-- `asem-tunnel.service`, `asem-api.service`, `asem-update.timer` (daily with random delay), `asem-backup.timer` (nightly).
+Service names stay the same as on today's gateways, so operators and existing habits keep working. A native unit in `/etc/systemd/system` takes precedence over the `/etc/init.d` script of the same name; the scripts stay on disk for rollback.
+
+- `celery-worker.service`: both MQTT clients in one process (`run_mqtt --role all`; if either client stops, the process exits and systemd restarts it). `ExecStartPre=wait-for-clock`, `Restart=always`, `RestartSec=5`. Later: `WatchdogSec=120` with `WATCHDOG=1` from the MQTT loop.
+- `pymodbus.service`: `Restart=always`, `RestartSec=30`.
+- `django-runserver.service`: gunicorn on 127.0.0.1:8005.
+- Later: `asem-tunnel.service`, `asem-update.timer` (daily with random delay), `asem-backup.timer` (nightly).
 - systemd `RuntimeWatchdogSec=60` in `system.conf` to use `/dev/watchdog`: a hung kernel reboots by itself, so cron reboot scripts are unnecessary.
 
 ### 6.2 Health ladder (replaces the five reboot scripts)
 
 1. Unit not alive or watchdog missed → systemd restarts that unit.
-2. No meter publish for 10 min → restart `asem-meter`; log the USB device list (replaces the broken `findDoubleUSBPorts` job).
+2. No meter publish for 10 min → restart `pymodbus`; log the USB device list (replaces the broken `findDoubleUSBPorts` job).
 3. No internet for 15 min → restart NetworkManager/ModemManager; then power-cycle the router through its API.
 4. Still failing after 2 h → reboot, at most once every 6 h, recorded in a state file.
 
@@ -199,9 +206,9 @@ Run by `asem-install.sh` over the existing reverse SSH tunnel. Needs sudo
 once, entered by the operator or through a one-time key, never stored.
 
 1. **Preflight (no changes):** model, arch, OS, free disk ≥ 300 MB, RTC, clock synced, Postgres reachable, row counts per table, provisioned (`$siteId` not literal). Abort on any failure.
-2. **Install side by side:** unpack the bundle into `/opt/asem/releases/<ver>`. Old services keep running.
+2. **Install side by side:** unpack the release into `gateway-latest-code/releases/<ver>` and run `deploy/gateway/install.sh` (no sudo). Old services keep running.
 3. **Data copy:** `manage.py export_legacy` reads Postgres (old schema) → writes SQLite (new schema) → compares row counts and sums of `unit_consumption` / `cumulative_consumption` per aisle group. Abort and clean up on any mismatch.
-4. **Cutover (< 1 min):** stop `celery-worker`, `django-runserver`; run the delta copy for rows written since step 3; start `asem-mqtt@{data,control}`. Energy is computed from cumulative meter readings (`Leg_Meter_Reading`), so meter samples missed during the cutover lose no kWh. The next reading carries the full delta. (Verify this on the bench with a real meter.)
+4. **Cutover (< 1 min):** stop `celery-worker`, `django-runserver`; run the delta copy for rows written since step 3; start the native `celery-worker`, `django-runserver` and `pymodbus` units (`deploy/gateway/cutover.sh`). Energy is computed from cumulative meter readings (`Leg_Meter_Reading`), so meter samples missed during the cutover lose no kWh. The next reading carries the full delta. (Verify this on the bench with a real meter.)
 5. **Verify for 15 min:** messages flowing, consumption increasing, no errors. Otherwise **rollback**: stop new units, start old init.d services. Postgres was never modified.
 6. **Clean up (after 30 days stable):** disable and remove RabbitMQ, Celery, PostgreSQL, the old cron entries and scripts; rotate the sudo password.
 

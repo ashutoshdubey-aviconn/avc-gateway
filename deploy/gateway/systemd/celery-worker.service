@@ -1,0 +1,24 @@
+# Gateway MQTT clients (meter data + remote access/recovery) in one process.
+# Keeps the original service name; no Celery or RabbitMQ is used any more.
+# Takes precedence over /etc/init.d/celery-worker, which stays for rollback.
+# Directives kept compatible with systemd 229 (Ubuntu 16.04).
+[Unit]
+Description=Gateway MQTT clients (replaces Celery workers)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=odroid
+Group=odroid
+WorkingDirectory=/home/odroid/gateway-latest-code/wh-project
+ExecStartPre=/bin/sh /home/odroid/gateway-latest-code/wh-project/deploy/gateway/bin/wait-for-clock 120
+ExecStart=/home/odroid/gateway-latest-code/wh-project/venv/bin/python manage.py run_mqtt --role all
+Restart=always
+RestartSec=5
+StartLimitInterval=0
+TimeoutStartSec=180
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

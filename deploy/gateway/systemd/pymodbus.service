@@ -1,0 +1,24 @@
+# Modbus meter reader (pymodbus -> local MQTT). Keeps the original service
+# name, script, venv and log file, and restarts the reader when it stops.
+# Takes precedence over /etc/init.d/pymodbus, which stays for rollback.
+[Unit]
+Description=Modbus meter reader (pymodbus)
+After=mosquitto.service
+Wants=mosquitto.service
+
+[Service]
+Type=simple
+User=odroid
+Group=odroid
+SupplementaryGroups=dialout
+WorkingDirectory=/home/odroid/pymodbus
+ExecStartPre=/bin/sh /home/odroid/gateway-latest-code/wh-project/deploy/gateway/bin/wait-for-clock 120
+# Shell redirect instead of StandardOutput=append: (needs systemd 240+).
+ExecStart=/bin/sh -c 'exec /home/odroid/pymodbus/venv/bin/python3 -u openhab_script.py >> /home/odroid/gateway-latest-code/pymodbusLogs/pymodbus.log 2>&1'
+Restart=always
+RestartSec=30
+StartLimitInterval=0
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

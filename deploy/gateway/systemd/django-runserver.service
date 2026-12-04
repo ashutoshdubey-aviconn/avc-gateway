@@ -1,0 +1,19 @@
+# Gateway HTTP API (HTTP recovery endpoint). Keeps the original service name,
+# but serves with gunicorn on 127.0.0.1:8005 instead of runserver on 0.0.0.0.
+# Takes precedence over /etc/init.d/django-runserver, which stays for rollback.
+[Unit]
+Description=Gateway HTTP API (localhost:8005)
+After=network-online.target
+
+[Service]
+Type=simple
+User=odroid
+Group=odroid
+WorkingDirectory=/home/odroid/gateway-latest-code/wh-project
+ExecStart=/home/odroid/gateway-latest-code/wh-project/venv/bin/python -m gunicorn warehouse.wsgi:application --bind 127.0.0.1:8005 --workers 1 --threads 2 --timeout 60
+Restart=always
+RestartSec=5
+StartLimitInterval=0
+
+[Install]
+WantedBy=multi-user.target

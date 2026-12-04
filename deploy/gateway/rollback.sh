@@ -1,24 +1,43 @@
 #!/bin/sh
-# Undo cutover.sh: stop the new services and restart Celery + runserver.
+# Undo cutover.sh: put the previous code (/home/odroid/wh-project.old) back
+# at /home/odroid/gateway-latest-code/wh-project, remove the native units so
+# the original /etc/init.d scripts (Celery, runserver, pymodbus) run again,
+# and restore the crontab. The optimized code goes back to
+# /home/odroid/wh-project.new, so cutover.sh can switch again.
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
-BASE=/home/odroid/asem
+CUR=/home/odroid/gateway-latest-code/wh-project
+NEW=/home/odroid/wh-project.new
+OLD=/home/odroid/wh-project.old
+UNITS="celery-worker django-runserver pymodbus"
 
-systemctl stop asem-mqtt@data asem-mqtt@control asem-api 2>/dev/null || true
-systemctl disable asem-mqtt@data asem-mqtt@control asem-api 2>/dev/null || true
+relink_venv() {
+    grep -rIl "$2/venv" "$1/venv/bin" 2>/dev/null | while read -r f; do
+        sed -i "s|$2/venv|$3/venv|g" "$f"
+    done
+}
 
-systemctl enable celery-worker django-runserver 2>/dev/null || true
-systemctl start celery-worker django-runserver
+systemctl stop $UNITS 2>/dev/null || true
+systemctl disable $UNITS 2>/dev/null || true
+for u in asem-mqtt@data asem-mqtt@control asem-api asem-meter; do
+    systemctl stop "$u" 2>/dev/null || true
+    systemctl disable "$u" 2>/dev/null || true
+done
+rm -f /etc/systemd/system/celery-worker.service /etc/systemd/system/django-runserver.service \
+    /etc/systemd/system/pymodbus.service /etc/systemd/system/asem-mqtt@.service \
+    /etc/systemd/system/asem-api.service /etc/systemd/system/asem-meter.service
+systemctl daemon-reload
 
-# Meter reader: back to the init.d script if meter-cutover.sh was run.
-if [ -f /etc/systemd/system/asem-meter.service ]; then
-    systemctl stop asem-meter 2>/dev/null || true
-    systemctl disable asem-meter 2>/dev/null || true
-    systemctl enable pymodbus 2>/dev/null || true
-    systemctl start pymodbus || true
+if [ -d "$OLD" ]; then
+    [ ! -e "$NEW" ] || { echo "$NEW exists; move it away first" >&2; exit 1; }
+    mv "$CUR" "$NEW"
+    relink_venv "$NEW" "$CUR" "$NEW"
+    mv "$OLD" "$CUR"
+    echo "previous code restored at $CUR"
 fi
 
-if [ -f "$BASE/crontab.before-cutover" ]; then
-    crontab -u odroid "$BASE/crontab.before-cutover"
-fi
-echo "rolled back to Celery services and init.d meter reader"
+systemctl enable $UNITS 2>/dev/null || true
+systemctl start $UNITS
+
+[ ! -f /home/odroid/crontab.before-cutover ] || crontab -u odroid /home/odroid/crontab.before-cutover
+echo "rolled back to the init.d services (Celery, runserver, pymodbus)"

@@ -125,7 +125,9 @@ STATIC_URL = "/static/"
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
 STATIC_ROOT = os.path.join(PROJECT_ROOT, "staticfiles")
 # Additional locations the staticfiles app will traverse
-STATICFILES_DIRS = [os.path.join(PROJECT_ROOT, "static")]
+STATICFILES_DIRS = [
+    d for d in [os.path.join(PROJECT_ROOT, "static")] if os.path.isdir(d)
+]  # gateways ship without static/
 
 CELERY_BROKER_URL = config(
     "CELERY_BROKER_URL",
