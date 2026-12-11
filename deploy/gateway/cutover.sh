@@ -103,5 +103,5 @@ systemctl restart $UNITS
 sleep 5
 systemctl --no-pager --lines=0 status $UNITS || true
 # Install history for gateway-version.
-ver=$(sed -n "s/^version=//p" "$CUR/VERSION" 2>/dev/null); echo "$(date "+%Y-%m-%d %H:%M:%S") cutover to ${ver:-optimized (no VERSION)}" >> /home/odroid/gateway-latest-code/versions.log
+ver=$(sed -n "s/^version=//p" "$CUR/VERSION" 2>/dev/null || true); echo "$(date "+%Y-%m-%d %H:%M:%S") cutover to ${ver:-optimized (no VERSION)}" >> /home/odroid/gateway-latest-code/versions.log
 echo "cutover done; rollback: sudo sh $CUR/deploy/gateway/rollback.sh"

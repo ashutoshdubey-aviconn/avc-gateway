@@ -57,6 +57,11 @@ with it the version number.
 ### Added (done, not released yet)
 - `gateway-usage.py`: CPU, RAM, temperature and disk writes per service,
   for before / after comparison.
+  Runs as the `gateway-usage` service (`deploy/gateway/systemd/gateway-usage.service`):
+  `/usr/local/bin/gateway-usage`, one CSV per 24 h in `/var/log/gateway-usage`,
+  across reboots and code switches.
+- `rollback.sh` / `cutover.sh`: no longer stop before writing `versions.log`
+  when the code has no VERSION file.
 - `gateway-version`, `CHANGELOG.md`, `VERSION` and `CHANGES` in every
   release, install history in `versions.log`.
 - `provision_gateway`, `import_meter_topics`; one log line per energy reading.
