@@ -73,6 +73,10 @@ WSGI_APPLICATION = "warehouse.wsgi.application"
 
 AUTH_USER_MODEL = "wareApp.User"
 
+# Meter readings (wareApp/energy/reading_guard.py): this many steadily rising
+# suspect readings in a row re-base the meter instead of leaving it stuck.
+ENERGY_REBASE_READINGS = config("ENERGY_REBASE_READINGS", default=3, cast=int)
+
 DB_ENGINE = config("DB_ENGINE", default="postgresql").strip().lower()
 
 if DB_ENGINE == "sqlite":

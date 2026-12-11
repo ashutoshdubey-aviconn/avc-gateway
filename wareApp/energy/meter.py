@@ -5,6 +5,7 @@ Behaviour and published payloads match the legacy ``mqtt_client1`` on ``main``.
 """
 
 import logging
+import math
 from datetime import datetime, timedelta
 
 import paho.mqtt.client as mqtt
@@ -12,6 +13,7 @@ from django.db import transaction
 from django.db.models import F
 
 from wareApp.constants.topics import consumption_state_topic
+from wareApp.energy import reading_guard
 from wareApp.models import (
     AisleGroup,
     DailySiteReading,
@@ -115,9 +117,10 @@ def handle_meter_energy(
 ) -> bool:
     if len(msg_type) <= 6 or msg_type[6] != "0":
         return False
-    try:
-        incoming_meter_reading = float(message)
-    except (TypeError, ValueError):
+    message = message.strip()
+    incoming_meter_reading = reading_guard.parse_reading(message)
+    if incoming_meter_reading is None:
+        logger.warning("Energy %s: invalid reading %r ignored", message_for, message[:40])
         return True
 
     device = SmartEnergyDevices.objects.filter(topic=message_for).first()
@@ -149,23 +152,74 @@ def handle_meter_energy(
                 previous_reading_value=str(message),
                 updated_on=current_time,
             )
-            logger.info("Reference reading set for %s", message_for)
+            logger.info("Reference reading set for %s: %s", message_for, message)
             return True
 
-        previous_value = float(meter_reading.previous_reading_value)
-        if incoming_meter_reading < previous_value:
+        stored = reading_guard.parse_reading(meter_reading.previous_reading_value)
+        decision = reading_guard.check(
+            message_for,
+            incoming_meter_reading,
+            stored if stored is not None else math.nan,
+            meter_reading.updated_on,
+            current_time,
+        )
+        if decision.action == reading_guard.INVALID:
+            logger.warning("Energy %s: reading %s after %s ignored", message_for, message, stored)
+            return True
+        if decision.action == reading_guard.LOWER:
             payload = (
                 "ERROR!!!  New meter reading for energy of aisle group id "
                 + str(leg_id)
                 + " is smaller than previous meter reading."
             )
+            logger.warning(
+                "Energy %s: reading %s is below previous %s, skipped (%d in a row; re-base needs %d rising)",
+                message_for,
+                message,
+                meter_reading.previous_reading_value,
+                decision.readings,
+                reading_guard.rebase_readings(),
+            )
             publish_status(client, topictosend, payload)
             return True
+        if decision.action == reading_guard.JUMP:
+            logger.warning(
+                "Energy %s: reading %s held: rise from %s is much bigger than the meter's recent steps "
+                "(%d held; next reading confirms or drops it)",
+                message_for,
+                message,
+                meter_reading.previous_reading_value,
+                decision.readings,
+            )
+            return True
+        if decision.discarded is not None:
+            logger.warning(
+                "Energy %s: held reading %s dropped as a spike (meter back at %s)",
+                message_for,
+                decision.discarded,
+                message,
+            )
+        if decision.action == reading_guard.SURGE:
+            logger.warning(
+                "Energy %s: held rise confirmed as real load after %d readings; counted from %s",
+                message_for,
+                decision.readings,
+                decision.reference_value,
+            )
+        if decision.action == reading_guard.REBASE:
+            logger.warning(
+                "Energy %s: meter count moved from %s to %s; re-based after %d steady readings",
+                message_for,
+                meter_reading.previous_reading_value,
+                decision.reference_value,
+                decision.readings,
+            )
 
+        previous_value = decision.reference_value
         new_unit_consumption = (incoming_meter_reading - previous_value) / 1000
         time_difference_in_readings = 0.0
-        if meter_reading.updated_on is not None:
-            time_difference_in_readings = (current_time - meter_reading.updated_on).total_seconds()
+        if decision.reference_time is not None:
+            time_difference_in_readings = (current_time - decision.reference_time).total_seconds()
 
         apply_consumption(site, aisle_groups, leg_id, new_unit_consumption, current_time, lower, upper)
         MeterReadings.objects.filter(pk=meter_reading.pk).update(
@@ -203,4 +257,13 @@ def handle_meter_energy(
         previous_hour_total=previous_hour if previous_hour is not None else 0.0,
     )
     publish_status(client, topictosend, payload)
+    logger.info(
+        "Energy %s: reading %s, +%.4f kWh saved for aisle group %s (hour %.4f, total %.4f kWh), published",
+        message_for,
+        message,
+        new_unit_consumption,
+        leg_id,
+        current_hour if current_hour is not None else new_unit_consumption,
+        gw_total_cumulative or 0.0,
+    )
     return True
