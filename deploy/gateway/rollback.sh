@@ -40,4 +40,6 @@ systemctl enable $UNITS 2>/dev/null || true
 systemctl start $UNITS
 
 [ ! -f /home/odroid/crontab.before-cutover ] || crontab -u odroid /home/odroid/crontab.before-cutover
+# Install history for gateway-version.
+ver=$(sed -n "s/^version=//p" "$CUR/VERSION" 2>/dev/null); echo "$(date "+%Y-%m-%d %H:%M:%S") rollback to ${ver:-legacy}" >> /home/odroid/gateway-latest-code/versions.log
 echo "rolled back to the init.d services (Celery, runserver, pymodbus)"

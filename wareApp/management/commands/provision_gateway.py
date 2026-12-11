@@ -107,7 +107,8 @@ class Command(BaseCommand):
                         "site": site,
                         "aisle_grp_id": ag_id,
                         "aisleGroupName": name,
-                        "power_source": power_source,
+                        # Not a power source: the model default (0) with the flag off.
+                        "power_source": power_source if power_source is not None else 0,
                         "is_this_power_source": power_source is not None,
                     },
                 )

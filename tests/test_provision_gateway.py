@@ -11,6 +11,7 @@ ARGS = [
     "--site-type", "2", "--location", "GGN", "--hgw-id", "avc_test_000189_1",
     "--rssh-port", "40353", "--monitoring-port", "40352",
     "--aisle-group", "820:meter1:0", "--aisle-group", "821:meter2:0",
+    "--aisle-group", "990001:ColdRoom12",
 ]  # fmt: skip
 
 
@@ -32,7 +33,9 @@ class ProvisionGatewayTests(TestCase):
         ag = AisleGroup.objects.get(aisle_grp_id=820)
         self.assertEqual((ag.id, ag.site_id, ag.aisleGroupName, ag.power_source), (820, 189, "meter1", 0))
         self.assertTrue(ag.is_this_power_source)
-        self.assertEqual(AisleGroup.objects.count(), 2)
+        self.assertEqual(AisleGroup.objects.count(), 3)
+        room = AisleGroup.objects.get(id=990001)
+        self.assertEqual((room.aisleGroupName, room.power_source, room.is_this_power_source), ("ColdRoom12", 0, False))
 
     def test_refuses_to_overwrite_other_site_without_replace(self):
         Site.objects.create(id=7, site_name="other")

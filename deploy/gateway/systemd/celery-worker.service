@@ -13,7 +13,8 @@ User=odroid
 Group=odroid
 WorkingDirectory=/home/odroid/gateway-latest-code/wh-project
 ExecStartPre=/bin/sh /home/odroid/gateway-latest-code/wh-project/deploy/gateway/bin/wait-for-clock 120
-ExecStart=/home/odroid/gateway-latest-code/wh-project/venv/bin/python manage.py run_mqtt --role all
+# Console output goes to the original Celery log (rotated by logrotate, copytruncate).
+ExecStart=/bin/sh -c 'exec /home/odroid/gateway-latest-code/wh-project/venv/bin/python manage.py run_mqtt --role all >> /home/odroid/gateway-latest-code/celerylogs/celery_logs_of_gateway.log 2>&1'
 Restart=always
 RestartSec=5
 StartLimitInterval=0

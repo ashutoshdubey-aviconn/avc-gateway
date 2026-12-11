@@ -1,6 +1,6 @@
 # Runtime dependencies for the ODROID gateways (N2+, XU4, C1+).
-# No Celery, RabbitMQ client or PostgreSQL driver: the gateway runs the MQTT
-# clients under systemd and stores data in SQLite. Dev tools live in requirements.txt.
+# No Celery or RabbitMQ client. PostgreSQL driver (N2+, Phase 1): requirements-gateway-aarch64.txt.
+# The gateway runs the MQTT clients under systemd. Dev tools live in requirements.txt.
 Django==5.2
 asgiref==3.12.1
 sqlparse==0.5.5

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Show which gateway code version runs here and what it contains.
+#   sh gateway-version            version, previous version, install history
+#   sh gateway-version --changes  also the commits in this version
+#   sh gateway-version --log      also the CHANGELOG entry
+APP=/home/odroid/gateway-latest-code/wh-project
+HIST=/home/odroid/gateway-latest-code/versions.log
+
+if [ -f "$APP/VERSION" ]; then
+    sed 's/^/  /' "$APP/VERSION"
+elif [ -f "$APP/deploy/gateway/cutover.sh" ]; then
+    echo "  version=optimized code without a VERSION file (copied by hand, before releases)"
+else
+    echo "  version=legacy (Celery / RabbitMQ / Postgres)"
+fi
+for u in celery-worker django-runserver pymodbus; do
+    printf '  %-17s %s\n' "$u" "$(systemctl is-active "$u" 2>/dev/null)"
+done
+if [ -f "$HIST" ]; then
+    echo "install history (last 5):"
+    tail -5 "$HIST" | sed 's/^/  /'
+fi
+case "${1:-}" in
+    --changes) [ -f "$APP/CHANGES" ] && cat "$APP/CHANGES" ;;
+    --log) [ -f "$APP/CHANGELOG.md" ] && awk '/^## (\[|v)/ { n++ } n == 1' "$APP/CHANGELOG.md" ;;  # newest entry
+esac

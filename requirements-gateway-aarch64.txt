@@ -1,0 +1,5 @@
+# Extra packages for the aarch64 (ODROID-N2+) release only, installed by
+# deploy/gateway/build-release.sh after requirements-gateway.txt.
+# Phase 1 keeps PostgreSQL on the N2+. The wheel bundles libpq and needs
+# glibc >= 2.28 (N2+ on Ubuntu 22.04 has 2.35). There is no armv7 wheel.
+psycopg2-binary==2.9.13

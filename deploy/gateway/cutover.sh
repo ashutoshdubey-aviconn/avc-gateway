@@ -83,6 +83,16 @@ PYEOF
     [ "$SRC_DB" != "$INTERIM/data/db.sqlite3" ] || touch "$INTERIM/.moved-to-wh-project"
 fi
 chown -R odroid:odroid "$CUR"
+# PostgreSQL (Phase 1 keeps it): dump the database before the migrations change
+# the schema, so rollback.sh users can restore it if the old code needs it.
+if grep -q '^DB_ENGINE=postgresql' "$CUR/.env"; then
+    env_get() { sed -n "s/^$1=//p" "$CUR/.env" | tail -1; }   # read, never source: passwords may hold shell characters
+    DUMP=/home/odroid/gateway-latest-code/db-before-cutover.dump
+    (umask 077; runuser -u odroid -- env PGPASSWORD="$(env_get DB_PASSWORD)" pg_dump -Fc \
+        -h "$(env_get DB_HOST)" -p "$(env_get DB_PORT)" -U "$(env_get DB_USER)" -f "$DUMP" "$(env_get DB_NAME)") \
+        || { echo "pg_dump failed; not migrating" >&2; exit 1; }
+    echo "database dumped to $DUMP (restore: pg_restore --clean -d <db> $DUMP)"
+fi
 runuser -u odroid -- sh -c "cd '$CUR' && venv/bin/python manage.py migrate --noinput" | tail -1
 
 # 5. Install the units under the original names and start them.
@@ -92,4 +102,6 @@ systemctl enable $UNITS
 systemctl restart $UNITS
 sleep 5
 systemctl --no-pager --lines=0 status $UNITS || true
+# Install history for gateway-version.
+ver=$(sed -n "s/^version=//p" "$CUR/VERSION" 2>/dev/null); echo "$(date "+%Y-%m-%d %H:%M:%S") cutover to ${ver:-optimized (no VERSION)}" >> /home/odroid/gateway-latest-code/versions.log
 echo "cutover done; rollback: sudo sh $CUR/deploy/gateway/rollback.sh"

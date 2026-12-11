@@ -1,0 +1,8 @@
+# Portable CPython bundled into every gateway release (build-release.sh).
+# From https://github.com/astral-sh/python-build-standalone/releases
+# To upgrade: change the release and version, and copy the new SHA-256
+# digests from that release's page. Builds refuse a file that does not match.
+PBS_RELEASE=20261201
+PY_VERSION=3.12.16
+SHA256_AARCH64=75e8448caee1ad84d8ed3b923e7f48046da746b5f944acc9ff0834b5d27d4f67
+SHA256_ARMV7=70d524286ae352aa5708bb5b550eb82c60cb6b521b237113c0b624f00103ea16
