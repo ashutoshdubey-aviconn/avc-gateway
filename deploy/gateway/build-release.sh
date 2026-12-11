@@ -45,6 +45,23 @@ FILES=$(git ls-tree -r --name-only "$COMMIT" \
     | grep -E '^(manage\.py|CHANGELOG\.md|requirements-gateway(-[a-z0-9]+)?\.txt|ProvisioningScriptSaving\.py|ProvisioningScriptWHTM\.py|warehouse/|wareApp/|deploy/gateway/)' \
     | grep -vE '^wareApp/(tests|testcases)/|^wareApp/tests\.py$|^warehouse/settings/(test|integration)\.py$|^warehouse/settings_(test|integration)\.py$|__pycache__')
 
+# Known vulnerabilities in the gateway packages stop the build
+# (pip-audit, from requirements.txt; ALLOW_VULN=1 to build anyway).
+AUDIT=$(dirname "$HOSTPY")/pip-audit
+if [ -x "$AUDIT" ]; then
+    reqs=$(mktemp -d)
+    for r in requirements-gateway.txt requirements-gateway-aarch64.txt; do
+        git show "$COMMIT:$r" > "$reqs/$r" 2>/dev/null || true
+    done
+    if ! "$AUDIT" -r "$reqs/requirements-gateway.txt" $( [ -s "$reqs/requirements-gateway-aarch64.txt" ] && echo -r "$reqs/requirements-gateway-aarch64.txt" ); then
+        rm -rf "$reqs"
+        [ "${ALLOW_VULN:-0}" = 1 ] || { echo "vulnerable packages: update requirements-gateway*.txt (ALLOW_VULN=1 to build anyway)" >&2; exit 1; }
+    fi
+    rm -rf "$reqs"
+else
+    echo "note: pip-audit not installed ($AUDIT); packages not audited" >&2
+fi
+
 fetch_runtime() {  # $1 = pbs triple, $2 = expected sha256
     f="cpython-$PY_VERSION+$PBS_RELEASE-$1-install_only_stripped.tar.gz"
     mkdir -p "$CACHE"

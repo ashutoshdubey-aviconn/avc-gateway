@@ -202,7 +202,7 @@ def _recover_consumption(client, message: str, site, current_time: datetime) -> 
         + "; GW_Total_cumulative : "
         + str(gw_total_cumulative)
     )
-    client.publish(recovery_daily_consumption_topic(site_id, gw_hgw_id), msg_payload, qos=0, retain=False)
+    client.publish(recovery_daily_consumption_topic(site_id, gw_hgw_id), msg_payload, qos=1, retain=False)
 
     # Hourly consumption: one query for the whole range.
     hour = start_dt.replace(minute=0, second=0, microsecond=0)
@@ -231,7 +231,7 @@ def _recover_consumption(client, message: str, site, current_time: datetime) -> 
         + "; GW_total_cumulative : "
         + str(gw_total_cumulative)
     )
-    client.publish(recovery_hourly_consumption_topic(site_id, gw_hgw_id), msg_payload, qos=0, retain=False)
+    client.publish(recovery_hourly_consumption_topic(site_id, gw_hgw_id), msg_payload, qos=1, retain=False)
     if HOURLY_PUBLISH_DELAY_SECONDS:
         # Legacy paced consecutive aisle-group recoveries by 2 s.
         time.sleep(HOURLY_PUBLISH_DELAY_SECONDS)
@@ -289,7 +289,7 @@ def _recover_load_time(client, message: str, current_time: datetime) -> None:
         + "; Recovery_load_runtime : "
         + recovered_load_runtime
     )
-    client.publish(recovery_load_runtime_topic(site_id, gw_hgw_id), msg_payload, qos=0, retain=False)
+    client.publish(recovery_load_runtime_topic(site_id, gw_hgw_id), msg_payload, qos=1, retain=False)
     logger.info("Load runtime recovery message sent for power source %s.", power_source)
 
 

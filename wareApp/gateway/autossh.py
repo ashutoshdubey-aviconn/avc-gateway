@@ -1,8 +1,18 @@
 """
-Migrated gateway.autossh into wareApp.gateway.autossh
+Remote access commands from the server (remoteAccess topic), as in legacy main:
+start / stop the remote-access tunnel to asem1.aviconn.in, restart the gateway.
+
+Phase 1 changes:
+* start / stop act on the remote-access tunnel only. The boot tunnel to
+  asem.aviconncorp.com is a systemd service (autossh-tunnel) and is never
+  stopped from here, so a "stop" cannot cut the last way in.
+* restart reboots through ``sudo -n /sbin/reboot`` (sudoers rule
+  /etc/sudoers.d/gateway, deploy/gateway/security/sudoers-gateway); no
+  password in the code.
 """
 
 import logging
+import subprocess
 import time
 from typing import Iterable
 
@@ -12,6 +22,18 @@ from wareApp.constants.topics import remote_access_state_topic
 from wareApp.models import HomeGatewayId
 
 logger = logging.getLogger(__name__)
+
+REMOTE_HOST = "aviconn@asem1.aviconn.in"
+# Matches only the remote-access tunnel's command line, not autossh-tunnel's.
+REMOTE_PATTERN = "autossh .*" + REMOTE_HOST.replace(".", "\\.")
+REBOOT_CMD = ["sudo", "-n", "/sbin/reboot"]
+
+
+def _stop_remote_tunnel() -> None:
+    try:
+        subprocess.run(["pkill", "-f", REMOTE_PATTERN], check=False)
+    except Exception:
+        logger.exception("Failed to stop the remote-access tunnel")
 
 
 def handle_remote_access(client: mqtt.Client, msg: mqtt.MQTTMessage, message: str, msg_type: Iterable[str]) -> bool:
@@ -30,12 +52,7 @@ def handle_remote_access(client: mqtt.Client, msg: mqtt.MQTTMessage, message: st
 
     if action == "start":
         logger.info("Starting autossh.")
-        try:
-            import subprocess
-
-            subprocess.run(["pkill", "-f", "autossh"], check=False)
-        except Exception:
-            logger.exception("Failed to pkill autossh")
+        _stop_remote_tunnel()
 
         autossh_cmd = [
             "autossh",
@@ -48,7 +65,7 @@ def handle_remote_access(client: mqtt.Client, msg: mqtt.MQTTMessage, message: st
             "PasswordAuthentication=no",
             "-R",
             f"{gw_id.rssh_port}:localhost:22",
-            "aviconn@asem1.aviconn.in",
+            REMOTE_HOST,
         ]
         logger.debug("autossh command: %s", " ".join(autossh_cmd))
         try:
@@ -58,7 +75,7 @@ def handle_remote_access(client: mqtt.Client, msg: mqtt.MQTTMessage, message: st
 
         def autossh_running() -> bool:
             try:
-                return subprocess.check_output(["pgrep", "autossh"]).decode().split("\n")[0] != ""
+                return subprocess.check_output(["pgrep", "-f", REMOTE_PATTERN]).decode().split("\n")[0] != ""
             except Exception:
                 return False
 
@@ -124,12 +141,7 @@ def handle_remote_access(client: mqtt.Client, msg: mqtt.MQTTMessage, message: st
 
     if action == "stop":
         logger.info("Stopping autossh!")
-        try:
-            import subprocess
-
-            subprocess.run(["pkill", "-f", "autossh"], check=False)
-        except Exception:
-            logger.exception("Failed to pkill autossh")
+        _stop_remote_tunnel()
         payload_msg = "Autossh has been stopped. Operator should verify Rssh and Monitoring ports."
         logger.info(payload_msg)
         client.publish(topicsend, payload_msg, qos=1, retain=False)
@@ -137,9 +149,13 @@ def handle_remote_access(client: mqtt.Client, msg: mqtt.MQTTMessage, message: st
 
     if action == "restart":
         logger.info("Got a command from server to restart the gateway.")
-        payload_msg = "Restart requested: operator intervention required. Run 'sudo reboot' manually."
-        logger.warning("Restart requested for gateway %s; manual reboot required.", gw_id.hgw_id)
-        client.publish(topicsend, payload_msg, qos=1, retain=False)
+        try:
+            subprocess.run(REBOOT_CMD, check=True, timeout=30)
+        except Exception:
+            logger.exception("Reboot failed (sudoers rule /etc/sudoers.d/gateway missing?)")
+            client.publish(topicsend, "Gateway restart failed; reboot it manually.", qos=1, retain=False)
+            return True
+        client.publish(topicsend, "Gateway has been restarted.", qos=1, retain=False)
         return True
 
     payload_msg = "Got an unknown command for rssh."

@@ -1,0 +1,23 @@
+# Gateway logs (/etc/logrotate.d/gateway). The app reopens its files after a
+# rotation (WatchedFileHandler), so no copytruncate is needed for logs/.
+/home/odroid/gateway-latest-code/wh-project/logs/*.log {
+    daily
+    maxsize 20M
+    rotate 14
+    dateext
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0644 odroid odroid
+    su odroid odroid
+}
+/var/log/gateway-watch.log /var/log/rabbitmq-reset.log {
+    su root syslog
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+}

@@ -1,0 +1,22 @@
+# Boot reverse SSH tunnel to the cloud server (was "@reboot autossh.sh" in
+# odroid's crontab). Ports and host come from /etc/default/gateway-tunnel,
+# written by cutover.sh from this gateway's autossh.sh. systemd restarts it if
+# autossh itself dies; a remote "stop" (remoteAccess) does not touch it.
+[Unit]
+Description=Reverse SSH tunnel to the cloud server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=odroid
+EnvironmentFile=/etc/default/gateway-tunnel
+Environment=AUTOSSH_GATETIME=0
+ExecStartPre=/bin/sh /home/odroid/gateway-latest-code/wh-project/deploy/gateway/bin/wait-for-clock 120
+ExecStart=/usr/bin/autossh -M ${MONITOR_PORT} -N -o PubkeyAuthentication=yes -o PasswordAuthentication=no -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -R ${RSSH_PORT}:localhost:22 ${TUNNEL_HOST}
+Restart=always
+RestartSec=30
+StartLimitInterval=0
+
+[Install]
+WantedBy=multi-user.target

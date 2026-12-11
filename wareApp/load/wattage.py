@@ -68,7 +68,7 @@ def handle_wattage_load(client: mqtt.Client, msg: mqtt.MQTTMessage, msg_type: li
             epochTime,
         )
         if load_power > 0:
-            client.publish(topictosend, msg_payload, qos=0, retain=False)
+            client.publish(topictosend, msg_payload, qos=1, retain=False)
     except Exception as e:
         logger.exception("Exception in wattage load block: %s", e)
     return True

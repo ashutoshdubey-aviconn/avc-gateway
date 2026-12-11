@@ -9,6 +9,10 @@ As in legacy ``main``, each client is one never-ending task on its own queue
   and no second copy waits unacked in the worker.
 * If a client stops (exception or loop end), its task queues itself again
   after ``RESTART_SECONDS``, so the client comes back without a worker restart.
+* If the process running a client dies (killed, out of memory), the worker
+  reports the task as lost (``task_failure``) and it is queued again too.
+  Messages are acked on receipt, so a RabbitMQ restart never hands a second
+  copy of a running client to the worker.
 
 Run by the ``celery-worker`` systemd unit:
     celery -A warehouse worker -Q queue1,queue2 -c 2 ...
@@ -17,7 +21,7 @@ Run by the ``celery-worker`` systemd unit:
 import logging
 
 from celery import shared_task
-from celery.signals import worker_ready
+from celery.signals import task_failure, worker_ready
 
 logger = logging.getLogger(__name__)
 
@@ -69,3 +73,11 @@ def queue_clients(app) -> None:
 @worker_ready.connect
 def _queue_on_worker_start(sender=None, **kwargs):
     queue_clients(sender.app)
+
+
+@task_failure.connect
+def _requeue_lost_client(sender=None, exception=None, **kwargs):
+    name = getattr(sender, "name", "")
+    if name in QUEUES:
+        logger.error("%s lost (%r); queued again in %s s", name, exception, RESTART_SECONDS)
+        sender.apply_async(queue=QUEUES[name], countdown=RESTART_SECONDS)

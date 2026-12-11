@@ -1,0 +1,6 @@
+# /etc/udev/rules.d/99-gateway-rs485.rules: fixed names for the RS485
+# converters by USB socket: /dev/rs485-bus1, /dev/rs485-bus2, ... The socket
+# of each bus is in /etc/gateway/rs485.conf (sudo gateway-rs485 learn).
+# The names stay the same when converters are re-plugged or the board
+# reboots; ttyUSB0 / ttyUSB1 can swap.
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", MODE="0666", PROGRAM="/bin/sh /usr/local/bin/gateway-rs485 name %E{ID_PATH}", SYMLINK+="%c"

@@ -1,0 +1,424 @@
+#!/usr/bin/python3
+"""Gateway supervision, run as root every 5 minutes by gateway-watch.timer.
+
+One script in place of the legacy cron checks that rebooted the board
+(checkCeleryThreads.py, findDoubleUSBPorts.py, pymodbus_service_check.py,
+gateway-restart.py, rabbitmq_health_check.sh, hotspotrestart.sh). Each
+problem gets the smallest fix first, with limits:
+
+  RabbitMQ   running but not answering twice in a row -> rabbitmq-reset
+  Celery     fewer than 2 MQTT clients connected twice in a row
+             -> restart celery-worker (max 3 per 6 h, then reboot)
+  pymodbus   no log line for 15 min -> restart pymodbus (max 3 per 6 h)
+             a missing RS485 converter never reboots the board
+  Network    cloud unreachable: 10 min -> restart NetworkManager,
+             20 min -> reboot the 4G router (jrd hotspots only),
+             45 min -> reboot the board
+  Reboots    at most one per 6 h, never in the first 30 min after boot
+
+Once a day: file-change check (logins, sudo, ssh, cron, units, code),
+RTC battery warning, disk use, old CPU/RAM files removed.
+
+Settings: /etc/default/gateway-watch (KEY=value), or the environment.
+Log: /var/log/gateway-watch.log. State: /var/lib/gateway-watch (GATEWAY_WATCH_STATE).
+Python 3.5+, standard library only.
+"""
+
+import glob
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+
+STATE_DIR = os.environ.get("GATEWAY_WATCH_STATE", "/var/lib/gateway-watch")  # tests use another
+STATE = STATE_DIR + "/state.json"
+FILES = STATE_DIR + "/files.json"
+LOG = "/var/log/gateway-watch.log"
+CODE = "/home/odroid/gateway-latest-code/wh-project"
+PYMODBUS_LOG = "/home/odroid/gateway-latest-code/pymodbusLogs/pymodbus.log"
+
+DEFAULTS = {
+    "CLOUD_HOST": "asem.aviconncorp.com",
+    "CLOUD_PORT": "1883",
+    "NET_RESTART_MIN": "10",
+    "ROUTER_REBOOT_MIN": "20",
+    "BOARD_REBOOT_MIN": "45",
+    "PYMODBUS_STALE_MIN": "15",
+    "REBOOT_GAP_HOURS": "6",
+    "RESTARTS_PER_6H": "3",
+    "DRY_RUN": "0",  # 1 = log the action, do not do it (bench tests)
+}
+
+WATCHED = [
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/shadow",
+    "/etc/sudoers",
+    "/etc/sudoers.d/*",
+    "/etc/ssh/sshd_config",
+    "/etc/ssh/sshd_config.d/*",
+    "/root/.ssh/authorized_keys",
+    "/home/odroid/.ssh/authorized_keys",
+    "/etc/crontab",
+    "/etc/cron.d/*",
+    "/var/spool/cron/crontabs/*",
+    "/etc/systemd/system/*.service",
+    "/etc/systemd/system/*.timer",
+    "/etc/systemd/system/*.d/*.conf",
+    "/usr/local/bin/*",
+    "/etc/rc.local",
+    "/etc/mosquitto/mosquitto.conf",
+    "/etc/rabbitmq/*",
+    "/home/odroid/pymodbus/*.py",
+    CODE + "/manage.py",
+    CODE + "/warehouse/**/*.py",
+    CODE + "/wareApp/**/*.py",
+]
+
+
+def conf():
+    c = dict(DEFAULTS)
+    try:
+        with open("/etc/default/gateway-watch") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    c[k.strip()] = v.strip().strip('"')
+    except OSError:
+        pass
+    for k in DEFAULTS:  # the environment wins (bench tests: DRY_RUN=1 ...)
+        if k in os.environ:
+            c[k] = os.environ[k]
+    return c
+
+
+def log(msg):
+    line = "{} {}".format(time.strftime("%Y-%m-%d %H:%M:%S"), msg)
+    print(line)
+    with open(LOG, "a") as f:
+        f.write(line + "\n")
+
+
+def run(cmd, timeout=60):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        return p.returncode, p.stdout.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, str(e)
+
+
+def active(unit):
+    return run(["systemctl", "is-active", unit], 15)[1].strip()
+
+
+def enabled(unit):
+    return run(["systemctl", "is-enabled", unit], 15)[0] == 0
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(st):
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f, indent=1, sort_keys=True)
+    os.replace(tmp, STATE)
+
+
+def uptime_min():
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0]) / 60
+
+
+class Watch:
+    def __init__(self, c, st, now):
+        self.c, self.st, self.now = c, st, now
+        self.dry = c["DRY_RUN"] == "1"
+
+    def n(self, key):
+        return int(self.c[key])
+
+    def recent(self, key, hours=6):
+        """Times of action `key` in the last `hours`."""
+        keep = [t for t in self.st.get(key, []) if self.now - t < hours * 3600]
+        self.st[key] = keep
+        return keep
+
+    def act(self, key, msg, cmd):
+        self.recent(key)
+        self.st.setdefault(key, []).append(self.now)
+        if self.dry:
+            log("DRY RUN, would: " + msg)
+            return True
+        log(msg)
+        rc, out = run(cmd, 300)
+        if rc:
+            log("  failed ({}): {}".format(rc, out.strip()[-300:]))
+        return rc == 0
+
+    def reboot(self, why):
+        gap = self.n("REBOOT_GAP_HOURS")
+        if uptime_min() < 30:
+            log("reboot wanted ({}) but up less than 30 min; waiting".format(why))
+            return
+        if self.recent("reboot", gap):
+            log("reboot wanted ({}) but one was done in the last {} h; not rebooting".format(why, gap))
+            return
+        self.act("reboot", "rebooting the board: " + why, ["systemctl", "reboot"])
+
+    # RabbitMQ: systemd restarts it, and rabbitmq-reset runs after repeated
+    # start failures. Here: running but not answering (stuck Mnesia).
+    def rabbitmq(self):
+        state = active("rabbitmq-server")
+        if state == "failed":
+            self.act("rabbit_start", "rabbitmq-server failed; starting it", ["systemctl", "start", "rabbitmq-server"])
+            return
+        if state != "active":
+            return
+        rc, _ = run(["rabbitmqctl", "-q", "status"], 60)
+        bad = self.st.get("rabbit_bad", 0) + 1 if rc else 0
+        self.st["rabbit_bad"] = bad
+        if bad >= 2:
+            self.st["rabbit_bad"] = 0
+            self.act(
+                "rabbit_reset",
+                "rabbitmq-server running but not answering for 10 min; resetting it",
+                ["/bin/sh", CODE + "/deploy/gateway/bin/rabbitmq-reset"],
+            )
+
+    # Celery: both MQTT clients hold a connection to the local broker.
+    def mqtt_clients(self):
+        if not enabled("celery-worker") or active("celery-worker") != "active":
+            self.st["celery_bad"] = 0
+            return
+        pids = set()
+        rc, cg = run(["systemctl", "show", "-p", "ControlGroup", "--value", "celery-worker"], 15)
+        for path in (
+            "/sys/fs/cgroup" + cg.strip(),
+            "/sys/fs/cgroup/unified" + cg.strip(),
+            "/sys/fs/cgroup/systemd" + cg.strip(),
+        ):
+            try:
+                with open(path + "/cgroup.procs") as f:
+                    pids.update(x.strip() for x in f if x.strip())
+                break
+            except OSError:
+                continue
+        port = conf_port()
+        rc, out = run(["ss", "-Htnp", "state", "established", "dst", "127.0.0.1:{}".format(port)], 15)
+        n = sum(1 for line in out.splitlines() if any("pid={},".format(p) in line for p in pids))
+        if n >= 2:
+            self.st["celery_bad"] = 0
+            return
+        bad = self.st.get("celery_bad", 0) + 1
+        self.st["celery_bad"] = bad
+        log("MQTT clients connected: {} of 2 (check {})".format(n, bad))
+        if bad < 2:
+            return
+        self.st["celery_bad"] = 0
+        if len(self.recent("celery_restart")) >= self.n("RESTARTS_PER_6H"):
+            self.reboot("MQTT clients still down after {} worker restarts".format(self.n("RESTARTS_PER_6H")))
+            return
+        self.act(
+            "celery_restart",
+            "restarting celery-worker (MQTT clients down 10 min)",
+            ["systemctl", "restart", "celery-worker"],
+        )
+
+    def pymodbus(self):
+        if not enabled("pymodbus") or active("pymodbus") != "active":
+            return
+        try:
+            age = (self.now - os.path.getmtime(PYMODBUS_LOG)) / 60
+        except OSError:
+            return
+        if age < self.n("PYMODBUS_STALE_MIN"):
+            return
+        if len(self.recent("pymodbus_restart")) >= self.n("RESTARTS_PER_6H"):
+            if not self.st.get("pymodbus_said"):
+                log(
+                    "pymodbus silent {:.0f} min after {} restarts; not rebooting (check the converter)".format(
+                        age, self.n("RESTARTS_PER_6H")
+                    )
+                )
+                self.st["pymodbus_said"] = True
+            return
+        self.st["pymodbus_said"] = False
+        self.act(
+            "pymodbus_restart",
+            "restarting pymodbus (no log for {:.0f} min)".format(age),
+            ["systemctl", "restart", "pymodbus"],
+        )
+
+    def online(self):
+        try:
+            socket.create_connection((self.c["CLOUD_HOST"], int(self.c["CLOUD_PORT"])), 10).close()
+            return True
+        except OSError:
+            pass
+        return run(["ping", "-c", "2", "-W", "3", "8.8.8.8"], 15)[0] == 0
+
+    def network(self):
+        if self.online():
+            if self.st.get("offline_since"):
+                log("network back after {:.0f} min".format((self.now - self.st["offline_since"]) / 60))
+            self.st["offline_since"] = 0
+            self.st["net_steps"] = []
+            return
+        since = self.st.get("offline_since") or self.now
+        self.st["offline_since"] = since
+        mins = (self.now - since) / 60
+        steps = self.st.setdefault("net_steps", [])
+        if mins < 1:
+            log("cloud not reachable")
+        if mins >= self.n("NET_RESTART_MIN") and "net" not in steps:
+            steps.append("net")
+            if active("NetworkManager") == "active":
+                self.act(
+                    "net_restart",
+                    "offline {:.0f} min: restarting NetworkManager".format(mins),
+                    ["systemctl", "restart", "NetworkManager"],
+                )
+            else:
+                self.act(
+                    "net_restart",
+                    "offline {:.0f} min: restarting networking".format(mins),
+                    ["systemctl", "restart", "networking"],
+                )
+        if mins >= self.n("ROUTER_REBOOT_MIN") and "router" not in steps:
+            steps.append("router")
+            self.router_reboot(mins)
+        if mins >= self.n("BOARD_REBOOT_MIN") and "board" not in steps:
+            steps.append("board")
+            self.reboot("cloud unreachable for {:.0f} min".format(mins))
+
+    def router_reboot(self, mins):
+        rc, out = run(["ip", "route", "show", "default"], 10)
+        parts = out.split()
+        gw = parts[2] if len(parts) > 2 and parts[0] == "default" else ""
+        if not gw:
+            log("offline {:.0f} min: no default route, no router to reboot".format(mins))
+            return
+        # Airtel / Vodafone hotspots (jrd web API, as hotspotrestart.sh). The
+        # TP-Link, Lapcare and CP Plus routers need a login: not supported.
+        url = "http://{}/jrd/webapi?api=SetDeviceReboot".format(gw)
+        body = b'{"jsonrpc":"2.0","method":"SetDeviceReboot","params":null,"id":"13.5"}'
+        self.recent("router_reboot")
+        self.st.setdefault("router_reboot", []).append(self.now)
+        if self.dry:
+            log("DRY RUN, would: offline {:.0f} min: reboot router {} (jrd API)".format(mins, gw))
+            return
+        try:
+            req = urllib.request.Request(
+                url, data=body, headers={"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}
+            )
+            with urllib.request.urlopen(req, timeout=10) as r:
+                log("offline {:.0f} min: router {} reboot sent (HTTP {})".format(mins, gw, r.status))
+        except Exception as e:
+            log(
+                "offline {:.0f} min: router {} has no jrd reboot API ({}); router reboot not supported".format(
+                    mins, gw, e
+                )
+            )
+
+    def daily(self):
+        today = time.strftime("%Y-%m-%d")
+        if self.st.get("daily") == today:
+            return
+        self.st["daily"] = today
+        self.file_check()
+        rc, out = run(["journalctl", "-k", "-b", "--no-pager", "-q"], 60)
+        if "low voltage" in out.lower() and "rtc" in out.lower():
+            log("WARNING RTC: battery low or missing ('low voltage detected'); the clock is lost at power cuts")
+        st = os.statvfs("/")
+        used = 100 - st.f_bavail * 100 // max(st.f_blocks, 1)
+        if used >= 85:
+            log("WARNING disk {}% full".format(used))
+        for f in glob.glob("/var/log/gateway-usage/*.csv"):
+            if self.now - os.path.getmtime(f) > 30 * 86400:
+                os.remove(f)
+
+    def file_check(self):
+        seen = {}
+        for pat in WATCHED:
+            for path in glob.glob(pat, recursive=True):
+                if os.path.isfile(path) and "__pycache__" not in path:
+                    h = hashlib.sha256()
+                    try:
+                        with open(path, "rb") as f:
+                            for chunk in iter(lambda: f.read(65536), b""):
+                                h.update(chunk)
+                    except OSError:
+                        continue
+                    seen[path] = h.hexdigest()
+        try:
+            with open(FILES) as f:
+                before = json.load(f)
+        except (OSError, ValueError):
+            before = None
+        tmp = FILES + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(seen, f, indent=0, sort_keys=True)
+        os.replace(tmp, FILES)
+        if before is None:
+            log("file check: first list, {} files".format(len(seen)))
+            return
+        added = sorted(set(seen) - set(before))
+        removed = sorted(set(before) - set(seen))
+        changed = sorted(p for p in seen if p in before and seen[p] != before[p])
+        if not (added or removed or changed):
+            log("file check: no changes ({} files)".format(len(seen)))
+            return
+        for kind, paths in (("added", added), ("removed", removed), ("changed", changed)):
+            for p in paths[:50]:
+                log("FILE {} {}".format(kind, p))
+            if len(paths) > 50:
+                log("FILE {} ... and {} more".format(kind, len(paths) - 50))
+
+
+def conf_port():
+    try:
+        with open(CODE + "/.env") as f:
+            for line in f:
+                if line.startswith("MQTT_BROKER_PORT="):
+                    return int(line.split("=", 1)[1].strip())
+    except (OSError, ValueError):
+        pass
+    return 5003
+
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("run as root")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    st = load_state()
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+    except OSError:
+        boot = ""
+    if st.get("boot") != boot:  # new boot: start counting outages and failures again
+        for k in ("offline_since", "net_steps", "rabbit_bad", "celery_bad", "pymodbus_said"):
+            st.pop(k, None)
+        st["boot"] = boot
+    w = Watch(conf(), st, time.time())
+    for check in (w.rabbitmq, w.mqtt_clients, w.pymodbus, w.network, w.daily):
+        try:
+            check()
+        except Exception as e:  # one broken check must not stop the others
+            log("check {} failed: {!r}".format(check.__name__, e))
+    save_state(st)
+
+
+if __name__ == "__main__":
+    main()

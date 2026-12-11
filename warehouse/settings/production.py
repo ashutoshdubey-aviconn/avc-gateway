@@ -1,4 +1,9 @@
+from django.core.exceptions import ImproperlyConfigured
+
 from ..settings.base import *  # noqa: F401,F403
+
+if not SECRET_KEY:  # noqa: F405
+    raise ImproperlyConfigured("SECRET_KEY is not set (wh-project/.env)")
 
 # Production defaults (override with environment variables)
 DEBUG = config(

@@ -1,0 +1,35 @@
+#!/bin/sh
+# RS485 converter names by USB socket (udev rule 99-gateway-rs485.rules).
+#   gateway-rs485 list          converters plugged now, their socket and bus
+#   sudo gateway-rs485 learn    BUS1, BUS2, ... = plugged converters in socket
+#                               order; writes /etc/gateway/rs485.conf
+#   gateway-rs485 name <path>   (udev) prints rs485-busN for a socket
+CONF=/etc/gateway/rs485.conf
+id_path() { udevadm info -q property -n "$1" 2>/dev/null | sed -n 's/^ID_PATH=//p'; }
+case "${1:-list}" in
+name)
+    [ -n "${2:-}" ] && [ -f "$CONF" ] || exit 1
+    bus=$(awk -F= -v p="$2" '$2 == p { print $1; exit }' "$CONF")
+    [ -n "$bus" ] || exit 1
+    echo "rs485-$(echo "$bus" | tr 'A-Z' 'a-z')" ;;
+list)
+    found=0
+    for d in /dev/ttyUSB* /dev/ttyACM*; do
+        [ -e "$d" ] || continue; found=1
+        p=$(id_path "$d")
+        bus=$([ -f "$CONF" ] && awk -F= -v p="$p" '$2 == p { print $1; exit }' "$CONF")
+        echo "$d  socket=$p  ${bus:-not assigned}"
+    done
+    [ "$found" = 1 ] || echo "no converter plugged in"
+    [ ! -f "$CONF" ] || { echo "--- $CONF"; cat "$CONF"; } ;;
+learn)
+    [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
+    paths=$(for d in /dev/ttyUSB* /dev/ttyACM*; do [ -e "$d" ] && id_path "$d"; done | grep . | sort -u)
+    [ -n "$paths" ] || { echo "no converter plugged in" >&2; exit 1; }
+    mkdir -p /etc/gateway
+    [ ! -f "$CONF" ] || cp -p "$CONF" "$CONF.before-$(date +%Y%m%d%H%M%S)"
+    i=0; for p in $paths; do i=$((i + 1)); echo "BUS$i=$p"; done > "$CONF"
+    udevadm control --reload; udevadm trigger --subsystem-match=tty --action=add; udevadm settle
+    "$0" list ;;
+*) echo "usage: gateway-rs485 list | learn | name <ID_PATH>" >&2; exit 2 ;;
+esac

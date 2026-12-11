@@ -37,15 +37,14 @@ from django.contrib.auth import get_user_model
 
 # Configuration
 BASE_URL = os.environ.get("PROVISION_BASE_URL", "https://asem.aviconncorp.com/api/")
-# secret token may come from environment for safety
-ENV_SECRET = os.environ.get("PROVISION_SECRET_TOKEN")
-if ENV_SECRET:
-    SECRET_KEY = {"Content-Type": "application/json", "Authorization": ENV_SECRET}
-else:
-    SECRET_KEY = {
-        "Content-Type": "application/json",
-        "Authorization": "e$&$xp0gc5wep%95=_s#@+m-s+9pp^*rx%7r+d+$iatu#0opav",
-    }
+# The cloud API token is never stored in the code: set PROVISION_SECRET_TOKEN
+# in the environment or in wh-project/.env (never committed).
+from decouple import config as _config
+
+_TOKEN = os.environ.get("PROVISION_SECRET_TOKEN") or _config("PROVISION_SECRET_TOKEN", default="")
+if not _TOKEN:
+    raise SystemExit("PROVISION_SECRET_TOKEN is not set (environment or wh-project/.env)")
+SECRET_KEY = {"Content-Type": "application/json", "Authorization": _TOKEN}
 
 # logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s")

@@ -1,11 +1,11 @@
 # Runtime dependencies for the ODROID gateways (N2+, XU4, C1+).
 # Phase 1 (N2+): Celery workers on RabbitMQ run the MQTT clients, data in PostgreSQL
 # (driver in requirements-gateway-aarch64.txt). Dev tools live in requirements.txt.
-Django==5.2
+Django==5.2.20
 asgiref==3.12.1
-sqlparse==0.5.5
+sqlparse==0.6.0
 tzdata==2026.3
-djangorestframework==3.17.1
+djangorestframework==3.18.2
 django-cors-headers==4.9.0
 django-mptt==0.18.0
 django-js-asset==4.0.1
@@ -13,10 +13,10 @@ django-extensions==4.1
 paho-mqtt==2.1.0
 python-decouple==3.8
 requests==2.34.2
-certifi==2026.7.22
+certifi==2026.10.18
 charset-normalizer==3.4.9
 idna==3.18
-urllib3==2.7.0
+urllib3==2.8.0
 prettytable==3.18.0
 wcwidth==0.8.2
 gunicorn==23.0.0

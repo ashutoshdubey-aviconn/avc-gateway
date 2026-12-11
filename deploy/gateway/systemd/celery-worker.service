@@ -23,7 +23,11 @@ Restart=always
 RestartSec=10
 StartLimitInterval=0
 TimeoutStartSec=180
-TimeoutStopSec=30
+# The MQTT tasks never end, so a warm shutdown (SIGTERM) would wait for the
+# timeout; SIGQUIT = Celery cold shutdown, stops at once.
+KillSignal=SIGQUIT
+KillMode=mixed
+TimeoutStopSec=20
 Environment=PYTHONUNBUFFERED=1
 
 [Install]

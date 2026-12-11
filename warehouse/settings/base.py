@@ -11,10 +11,7 @@ logger = logging.getLogger(__name__)
 
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SECRET_KEY = config(
-    "SECRET_KEY",
-    default="unsafe-dev-key-change-in-production",
-)
+SECRET_KEY = config("SECRET_KEY", default="")  # no default secret: set it in .env
 DEBUG = config("DEBUG", default=False, cast=bool)
 
 ALLOWED_HOSTS = config(
@@ -159,6 +156,9 @@ CELERY_TASK_ACKS_LATE = False
 CELERY_BROKER_HEARTBEAT = 30
 CELERY_BROKER_CONNECTION_MAX_RETRIES = None
 CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS = False
+# Keep LOGGING below (console -> celerylogs, files in logs/); Celery would
+# otherwise replace the root logger and logs/system.log stays empty.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 
 # Local MQTT broker on the gateway (legacy main used 127.0.0.1:5003)
 MQTT_BROKER_HOST = config("MQTT_BROKER_HOST", default="127.0.0.1")
@@ -166,6 +166,9 @@ MQTT_BROKER_PORT = config("MQTT_BROKER_PORT", default=5003, cast=int)
 LOG_DIR = config("LOG_DIR", default=os.path.join(PROJECT_ROOT, "logs"))
 os.makedirs(LOG_DIR, exist_ok=True)
 
+# Several processes write these files (Celery worker and its children, gunicorn):
+# WatchedFileHandler reopens a file after logrotate moves it
+# (deploy/gateway/logrotate/gateway); RotatingFileHandler is not multi-process safe.
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -181,52 +184,40 @@ LOGGING = {
             "level": "INFO",
         },
         "gateway_file": {
-            "class": "logging.handlers.RotatingFileHandler",
+            "class": "logging.handlers.WatchedFileHandler",
             "formatter": "standard",
             "level": "INFO",
             "filename": os.path.join(LOG_DIR, "gateway.log"),
-            "maxBytes": 5 * 1024 * 1024,
-            "backupCount": 5,
         },
         "celery_file": {
-            "class": "logging.handlers.RotatingFileHandler",
+            "class": "logging.handlers.WatchedFileHandler",
             "formatter": "standard",
             "level": "INFO",
             "filename": os.path.join(LOG_DIR, "celery.log"),
-            "maxBytes": 5 * 1024 * 1024,
-            "backupCount": 5,
         },
         "mqtt_file": {
-            "class": "logging.handlers.RotatingFileHandler",
+            "class": "logging.handlers.WatchedFileHandler",
             "formatter": "standard",
             "level": "INFO",
             "filename": os.path.join(LOG_DIR, "mqtt.log"),
-            "maxBytes": 5 * 1024 * 1024,
-            "backupCount": 5,
         },
         "recovery_file": {
-            "class": "logging.handlers.RotatingFileHandler",
+            "class": "logging.handlers.WatchedFileHandler",
             "formatter": "standard",
             "level": "INFO",
             "filename": os.path.join(LOG_DIR, "recovery.log"),
-            "maxBytes": 5 * 1024 * 1024,
-            "backupCount": 5,
         },
         "modbus_file": {
-            "class": "logging.handlers.RotatingFileHandler",
+            "class": "logging.handlers.WatchedFileHandler",
             "formatter": "standard",
             "level": "INFO",
             "filename": os.path.join(LOG_DIR, "modbus.log"),
-            "maxBytes": 5 * 1024 * 1024,
-            "backupCount": 5,
         },
         "system_file": {
-            "class": "logging.handlers.RotatingFileHandler",
+            "class": "logging.handlers.WatchedFileHandler",
             "formatter": "standard",
             "level": "INFO",
             "filename": os.path.join(LOG_DIR, "system.log"),
-            "maxBytes": 5 * 1024 * 1024,
-            "backupCount": 5,
         },
     },
     "loggers": {

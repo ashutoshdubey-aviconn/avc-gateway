@@ -50,7 +50,7 @@ def handle_meter_connection(
 
     topictosend = topic.replace("localstate", "state").replace("asem", "Acclivate")
     if topictosend != topic:
-        client.publish(topictosend, message, qos=0, retain=False)
+        client.publish(topictosend, message, qos=1, retain=False)
     return True
 
 

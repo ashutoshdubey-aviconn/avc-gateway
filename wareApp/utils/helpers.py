@@ -10,7 +10,7 @@ from django.db.models.query import QuerySet
 
 def publish_status(client: mqtt.Client, topic: str, message: str) -> None:
     if topic and message is not None:
-        client.publish(topic, message, qos=0, retain=False)
+        client.publish(topic, message, qos=1, retain=False)
 
 
 def phase_attribute(phase_index: str, suffix: str) -> Optional[str]:

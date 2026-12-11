@@ -102,7 +102,7 @@ def handle_load_time(
                     current_load_time_cumulative,
                     created,
                 )
-                client.publish(topictosend, msg_payload, qos=0, retain=False)
+                client.publish(topictosend, msg_payload, qos=1, retain=False)
         else:
             MeterReadings.objects.create(
                 local_meterId=int(msg_type[4]) if len(msg_type) > 4 else 0,

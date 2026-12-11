@@ -63,3 +63,14 @@ class QueueClientsTests(SimpleTestCase):
         tasks.queue_clients(app)
         self.assertEqual(self._messages("queue1"), ["mqtt_client1"])
         self.assertEqual(self._messages("queue2"), ["mqtt_client2"])
+
+
+class LostClientTests(SimpleTestCase):
+    def test_lost_client_is_queued_again(self):
+        with patch.object(tasks.mqtt_client2, "apply_async") as again:
+            tasks._requeue_lost_client(sender=tasks.mqtt_client2, exception=RuntimeError("Worker exited prematurely"))
+        again.assert_called_once_with(queue="queue2", countdown=tasks.RESTART_SECONDS)
+
+    def test_other_tasks_ignored(self):
+        other = type("T", (), {"name": "debug_task", "apply_async": lambda *a, **k: 1 / 0})()
+        tasks._requeue_lost_client(sender=other, exception=RuntimeError("x"))

@@ -73,7 +73,7 @@ with it the version number.
   - The first reading's value is logged ("Reference reading set for <meter>: <value>"); payload spaces are stripped.
   - Limits: after a gateway restart a meter needs 3 counted readings before spikes are held; two rising spikes in a row on an idle meter would be counted.
 
-### Phase 1 build (code ready 11 Dec, bench test pending)
+### Phase 1 build (bench test 11 Dec: 44 of 45 pass, the fail was the test)
 - Celery back (decision 11 Dec): `celery-worker` runs one Celery worker on
   queue1 / queue2. On start it empties both queues and queues `mqtt_client1` /
   `mqtt_client2` once; a client that stops queues itself again after 5 s.
@@ -86,6 +86,39 @@ with it the version number.
   on, parallel query off, localhost only, small memory); nightly `pg_dump` to
   `/var/backups/gateway`, 7 days kept (`gateway-pgdump.timer`).
 - Celery and its packages added to `requirements-gateway.txt`.
+- A client whose worker process dies is queued again (`task_failure`);
+  `celery-worker` stops with a Celery cold shutdown (SIGQUIT).
+- Messages to the cloud are published with QoS 1 (consumption, recovery,
+  load, runtime); mosquitto persistence on and the bridge keeps unsent
+  messages while the link is down (`local_cleansession false`).
+- `gateway-watch` (timer, every 5 min) replaces the cron checks that rebooted
+  the board: MQTT clients down -> restart `celery-worker` (3 per 6 h, then
+  reboot); RabbitMQ not answering -> `rabbitmq-reset`; pymodbus silent ->
+  restart pymodbus (never a reboot for a missing converter); cloud
+  unreachable -> NetworkManager restart (10 min), router reboot for jrd
+  hotspots (20 min), board reboot (45 min); one reboot per 6 h at most.
+  Daily file-change check, RTC battery warning, disk use. The 3-hourly
+  hotspot reboot (`hotspotrestart.sh`) is no longer run.
+- Boot tunnel as the `autossh-tunnel` service (ports from `autossh.sh`); a
+  remote "stop" now stops only the remote-access tunnel.
+- Remote "restart" reboots the gateway again (as legacy), through a sudoers
+  rule; no sudo passwords in the code or the legacy scripts.
+- SSH: key-only when odroid has a key, root by key only, no X11; fail2ban for
+  the LAN side (tunnel logins come from 127.0.0.1 and are not banned).
+- No default `SECRET_KEY`; the cloud API token in the provisioning scripts
+  comes from `PROVISION_SECRET_TOKEN` (environment or `.env`). It is still in
+  the git history: change it on the server.
+- Meter script in git (`deploy/gateway/meter`): `UsbPort` = AUTO / BUS1 /
+  BUS2 / device; fixed names `/dev/rs485-busN` by USB socket
+  (`gateway-rs485 learn`); topic prefix in `meter.conf`.
+- Hardware watchdog (30 s), journal capped at 100 MB, logrotate for `logs/`
+  (multi-process safe `WatchedFileHandler`).
+- Django 5.2.20, djangorestframework 3.18.2, urllib3 2.8.0, sqlparse 0.6.0,
+  certifi 2026.10.18 (pip-audit clean); the release build runs pip-audit.
+- `push-update.sh`: send a release over SSH / the tunnel, install, switch.
+- After the bench test: logrotate needs `su root syslog` for `/var/log`;
+  Celery no longer replaces the app logging (`logs/system.log` written again).
+  Not yet on the bench (next cutover).
 
 ### Not in this release
 - Firewall: later (gateways sometimes go online over Wi-Fi modules).

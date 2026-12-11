@@ -2,6 +2,7 @@ from ..settings.base import *  # noqa: F401,F403
 
 # Development convenience overrides
 DEBUG = True
+SECRET_KEY = SECRET_KEY or "development-only-not-a-secret"  # noqa: F405
 
 # Schedule the gateway monitor task during development via Celery Beat
 CELERY_BEAT_SCHEDULE = {

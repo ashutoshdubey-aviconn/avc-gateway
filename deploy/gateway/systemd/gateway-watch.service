@@ -1,0 +1,8 @@
+[Unit]
+Description=Gateway supervision (services, network, daily file check)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/gateway-watch
+Nice=10
+TimeoutStartSec=600
