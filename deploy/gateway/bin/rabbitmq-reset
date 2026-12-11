@@ -1,0 +1,36 @@
+#!/bin/sh
+# Field procedure for RabbitMQ database corruption / input-output errors:
+# stop, rename /var/lib/rabbitmq (rename, not delete: rm fails on I/O errors),
+# fresh empty directory, start. RabbitMQ holds no meter data; the Celery worker
+# re-creates queue1 / queue2 and re-queues both MQTT tasks when it starts.
+# At most once an hour, so a problem the reset cannot fix does not loop.
+# Old copies older than 7 days are removed.
+set -u
+LIB=/var/lib/rabbitmq
+STAMP=/var/lib/rabbitmq-reset.last
+LOG=/var/log/rabbitmq-reset.log
+now=$(date +%s)
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" | tee -a "$LOG"; }
+
+if [ -f "$STAMP" ] && [ $((now - $(cat "$STAMP"))) -lt 3600 ]; then
+    log "reset skipped: last reset less than an hour ago"; exit 1
+fi
+echo "$now" > "$STAMP"
+log "rabbitmq-server failed to start; resetting $LIB"
+systemctl stop rabbitmq-server 2>/dev/null
+pkill -u rabbitmq -f beam 2>/dev/null; sleep 2
+if [ -d "$LIB" ]; then
+    mv "$LIB" "${LIB}_corrupt_$(date +%Y%m%d-%H%M%S)" || { log "rename failed"; exit 1; }
+fi
+mkdir -p "$LIB" && chown -R rabbitmq:rabbitmq "$LIB" && chmod 755 "$LIB"
+systemctl reset-failed rabbitmq-server
+systemctl start rabbitmq-server
+if rabbitmqctl status >/dev/null 2>&1; then
+    log "rabbitmq-server running again"
+    systemctl restart celery-worker
+    log "celery-worker restarted (queues and MQTT tasks re-created)"
+else
+    log "rabbitmq-server still not running"; exit 1
+fi
+find /var/lib -maxdepth 1 -name 'rabbitmq_corrupt_*' -mtime +7 -exec rm -rf {} + 2>/dev/null
+exit 0

@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly PostgreSQL dump of the gateway database
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

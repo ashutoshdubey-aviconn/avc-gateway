@@ -1,0 +1,8 @@
+[Unit]
+Description=Nightly PostgreSQL dump of the gateway database
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /home/odroid/gateway-latest-code/wh-project/deploy/gateway/bin/gateway-pgdump
+Nice=10

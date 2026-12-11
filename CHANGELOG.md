@@ -73,6 +73,20 @@ with it the version number.
   - The first reading's value is logged ("Reference reading set for <meter>: <value>"); payload spaces are stripped.
   - Limits: after a gateway restart a meter needs 3 counted readings before spikes are held; two rising spikes in a row on an idle meter would be counted.
 
+### Phase 1 build (code ready 11 Dec, bench test pending)
+- Celery back (decision 11 Dec): `celery-worker` runs one Celery worker on
+  queue1 / queue2. On start it empties both queues and queues `mqtt_client1` /
+  `mqtt_client2` once; a client that stops queues itself again after 5 s.
+  Prefetch 1, ack on receipt, no gossip / mingle, broker heartbeat 30 s.
+- RabbitMQ (`phase1-system.sh`, called by `cutover.sh`): `consumer_timeout` off;
+  a failed start is retried 3 times, then `rabbitmq-reset` runs the field
+  procedure (rename `/var/lib/rabbitmq`, fresh directory, start, restart
+  `celery-worker`), at most once an hour.
+- PostgreSQL: `conf.d/gateway.conf` (fsync / full_page_writes / synchronous_commit
+  on, parallel query off, localhost only, small memory); nightly `pg_dump` to
+  `/var/backups/gateway`, 7 days kept (`gateway-pgdump.timer`).
+- Celery and its packages added to `requirements-gateway.txt`.
+
 ### Not in this release
 - Firewall: later (gateways sometimes go online over Wi-Fi modules).
 - Cloud server changes (tunnel account, bridge TLS): none in Phase 1.

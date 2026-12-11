@@ -145,6 +145,20 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_ENABLE_UTC = False
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# Phase 1 gateway workers (wareApp/tasks.py): each MQTT client is one
+# never-ending task on its own queue, as in legacy (queue1 / queue2).
+CELERY_TASK_ROUTES = {
+    "mqtt_client1": {"queue": "queue1"},
+    "mqtt_client2": {"queue": "queue2"},
+}
+# Take one message at a time and ack it on receipt: a second copy of a
+# never-ending task must never sit unacked in the worker (RabbitMQ 3.9
+# consumer_timeout closes the channel after 30 min and the worker stops).
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_TASK_ACKS_LATE = False
+CELERY_BROKER_HEARTBEAT = 30
+CELERY_BROKER_CONNECTION_MAX_RETRIES = None
+CELERY_WORKER_CANCEL_LONG_RUNNING_TASKS_ON_CONNECTION_LOSS = False
 
 # Local MQTT broker on the gateway (legacy main used 127.0.0.1:5003)
 MQTT_BROKER_HOST = config("MQTT_BROKER_HOST", default="127.0.0.1")

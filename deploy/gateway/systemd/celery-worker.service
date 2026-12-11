@@ -1,11 +1,15 @@
-# Gateway MQTT clients (meter data + remote access/recovery) in one process.
-# Keeps the original service name; no Celery or RabbitMQ is used any more.
-# Takes precedence over /etc/init.d/celery-worker, which stays for rollback.
+# Phase 1 (N2+): Celery worker running the two MQTT clients, as in legacy:
+# mqtt_client1 on queue1 (meter data), mqtt_client2 on queue2 (remote access,
+# recovery). On start the worker empties both queues and queues each task
+# once (wareApp/tasks.py), so a restart never leaves a client missing and no
+# duplicate waits unacked (the cause of the 30-min consumer_timeout stops).
+# Keeps the original service name; takes precedence over
+# /etc/init.d/celery-worker, which stays for rollback.
 # Directives kept compatible with systemd 229 (Ubuntu 16.04).
 [Unit]
-Description=Gateway MQTT clients (replaces Celery workers)
-After=network-online.target mosquitto.service
-Wants=network-online.target
+Description=Gateway Celery worker (MQTT clients on queue1 / queue2)
+After=network-online.target rabbitmq-server.service postgresql.service mosquitto.service
+Wants=network-online.target rabbitmq-server.service postgresql.service mosquitto.service
 
 [Service]
 Type=simple
@@ -13,12 +17,13 @@ User=odroid
 Group=odroid
 WorkingDirectory=/home/odroid/gateway-latest-code/wh-project
 ExecStartPre=/bin/sh /home/odroid/gateway-latest-code/wh-project/deploy/gateway/bin/wait-for-clock 120
-# Console output goes to the original Celery log (rotated by logrotate, copytruncate).
-ExecStart=/bin/sh -c 'exec /home/odroid/gateway-latest-code/wh-project/venv/bin/python manage.py run_mqtt --role all >> /home/odroid/gateway-latest-code/celerylogs/celery_logs_of_gateway.log 2>&1'
+# Output goes to the original Celery log (rotated by logrotate, copytruncate).
+ExecStart=/bin/sh -c 'exec /home/odroid/gateway-latest-code/wh-project/venv/bin/python -m celery -A warehouse worker -Q queue1,queue2 -c 2 -n celery@%%h --prefetch-multiplier 1 --without-gossip --without-mingle -l info >> /home/odroid/gateway-latest-code/celerylogs/celery_logs_of_gateway.log 2>&1'
 Restart=always
-RestartSec=5
+RestartSec=10
 StartLimitInterval=0
 TimeoutStartSec=180
+TimeoutStopSec=30
 Environment=PYTHONUNBUFFERED=1
 
 [Install]

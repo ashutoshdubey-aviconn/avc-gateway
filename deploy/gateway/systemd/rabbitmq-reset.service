@@ -1,0 +1,8 @@
+# Runs when rabbitmq-server keeps failing to start (Mnesia corruption or
+# I/O errors after a power cut). See deploy/gateway/bin/rabbitmq-reset.
+[Unit]
+Description=Reset the RabbitMQ database after repeated start failures
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /home/odroid/gateway-latest-code/wh-project/deploy/gateway/bin/rabbitmq-reset

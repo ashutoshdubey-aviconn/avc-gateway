@@ -2,13 +2,14 @@
 # Replace /home/odroid/gateway-latest-code/wh-project with the optimized code
 # prepared by install.sh in /home/odroid/wh-project.new, and run it with
 # systemd units that keep the ORIGINAL service names:
-#   celery-worker     both MQTT clients (manage.py run_mqtt --role all), no Celery
+#   celery-worker     Celery worker: mqtt_client1 on queue1, mqtt_client2 on queue2
 #   django-runserver  HTTP API, gunicorn on 127.0.0.1:8005
 #   pymodbus          Modbus meter reader, restarted when it stops
 # The previous wh-project is moved to /home/odroid/wh-project.old for
 # rollback.sh. A unit in /etc/systemd/system takes precedence over the
 # /etc/init.d script of the same name; the init.d scripts stay on disk.
-# RabbitMQ, PostgreSQL, mosquitto and autossh are not touched.
+# RabbitMQ and PostgreSQL get the Phase 1 settings (phase1-system.sh);
+# mosquitto and autossh are not touched.
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 CUR=/home/odroid/gateway-latest-code/wh-project
@@ -83,6 +84,8 @@ PYEOF
     [ "$SRC_DB" != "$INTERIM/data/db.sqlite3" ] || touch "$INTERIM/.moved-to-wh-project"
 fi
 chown -R odroid:odroid "$CUR"
+# Phase 1 RabbitMQ / PostgreSQL settings (restarts both while the units are stopped).
+sh "$CUR/deploy/gateway/phase1-system.sh"
 # PostgreSQL (Phase 1 keeps it): dump the database before the migrations change
 # the schema, so rollback.sh users can restore it if the old code needs it.
 if grep -q '^DB_ENGINE=postgresql' "$CUR/.env"; then

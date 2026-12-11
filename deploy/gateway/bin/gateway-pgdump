@@ -1,0 +1,15 @@
+#!/bin/sh
+# Nightly PostgreSQL dump (gateway-pgdump.timer): /var/backups/gateway,
+# 7 days kept. Runs as the postgres user (local peer login, no password).
+# Restore: sudo -u postgres pg_restore --clean -d <db> <file>
+set -eu
+ENV=/home/odroid/gateway-latest-code/wh-project/.env
+DB=$(sed -n 's/^DB_NAME=//p' "$ENV" 2>/dev/null | tail -1 || true)
+DB=${DB:-warehouse}
+DIR=/var/backups/gateway
+install -d -o postgres -g postgres -m 0700 "$DIR"
+OUT="$DIR/$DB-$(date +%Y%m%d).dump"
+runuser -u postgres -- pg_dump -Fc -f "$OUT.part" "$DB"
+mv "$OUT.part" "$OUT"
+find "$DIR" -name "$DB-*.dump" -mtime +7 -delete
+echo "dumped $DB to $OUT ($(du -h "$OUT" | cut -f1))"
